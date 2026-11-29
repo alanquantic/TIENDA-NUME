@@ -522,6 +522,7 @@ export function CheckoutForm({
               placeholder="tu@correo.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              onBlur={shareBuyerWithMeta}
               className={inputCls}
             />
             <span className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { rejectCrossSite } from '@/lib/request-guard';
 import { buildBrowserMirrorEvent, requestContext, type BrowserMirrorBody } from '@/lib/meta-capi';
 import { isMetaCapiConfigured, sendMetaEvents } from '@/lib/meta-capi-send';
+import { renewedCookies } from '@/lib/meta-identity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,5 +39,7 @@ export async function POST(req: Request) {
   if (!event) return NextResponse.json({ error: 'Evento inválido.' }, { status: 400 });
 
   await sendMetaEvents([event]);
-  return new NextResponse(null, { status: 204 });
+  const res = new NextResponse(null, { status: 204 });
+  for (const cookie of renewedCookies(req)) res.cookies.set(cookie);
+  return res;
 }

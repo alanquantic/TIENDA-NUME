@@ -96,6 +96,9 @@ describe('consentimiento y contexto de la petición', () => {
       fbp: 'fb.1.1.111',
       fbc: 'fb.1.2.abc',
       adConsent: true,
+      visitorId: null,
+      identity: {},
+      country: null,
     });
   });
 });
@@ -136,7 +139,16 @@ describe('eventos de servidor', () => {
     assert.equal(event.user_data.fbc, 'fb.1.2.abc');
   });
 
-  const ctx: MetaRequestContext = { clientIp: '200.1.2.3', userAgent: 'UA', fbp: null, fbc: null, adConsent: true };
+  const ctx: MetaRequestContext = {
+    clientIp: '200.1.2.3',
+    userAgent: 'UA',
+    fbp: null,
+    fbc: null,
+    adConsent: true,
+    visitorId: null,
+    identity: {},
+    country: null,
+  };
 
   it('acepta la copia de un evento del embudo de la propia tienda', () => {
     const event = buildBrowserMirrorEvent(

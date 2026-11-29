@@ -13,7 +13,7 @@ import {
 import { formatDecimal } from '@/lib/money';
 import type { EcommerceItem } from '@/lib/analytics';
 import { PurchaseTracker } from '@/components/analytics/purchase-tracker';
-import { buildUserData, pixelHashedUserData } from '@/lib/meta-capi';
+import { buildUserData, pixelHashedUserData, storedMetaContext } from '@/lib/meta-capi';
 import { ClearCart } from '@/components/clear-cart';
 import { PendingPaymentRefresh } from '@/components/pending-payment-refresh';
 import { ORDER_ACCESS_COOKIE, readOrderAccess } from '@/lib/order-access';
@@ -129,7 +129,8 @@ export default async function SuccessPage() {
             state: shipping.state,
             postalCode: shipping.postalCode,
             country: 'mx',
-            externalId: order.userId ?? order.customerEmail,
+            // El mismo external_id que llevan sus eventos anteriores y la compra del servidor.
+            externalId: storedMetaContext(order.metadata)?.externalId ?? order.userId ?? order.customerEmail,
           }),
         )
       : undefined;

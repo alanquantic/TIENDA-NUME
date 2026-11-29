@@ -1,10 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 
 export function AccountLogoutButton() {
-  const router = useRouter();
   const [loading, setLoading] = useState(false);
 
   async function onLogout() {
@@ -12,8 +10,8 @@ export function AccountLogoutButton() {
     try {
       await fetch('/api/cuenta/logout', { method: 'POST' });
     } finally {
-      router.push('/');
-      router.refresh();
+      // Carga completa: lo que quedó en memoria (sesión, métricas) también se va.
+      window.location.assign('/');
     }
   }
 

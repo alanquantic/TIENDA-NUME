@@ -4,6 +4,19 @@
 
 import { isAdminPanelPage } from './admin-panel'
 import type { AnalyticsEventMap, AnalyticsEventName, EcommerceItem } from './events'
+import {
+  clickIdFrom,
+  FB_COOKIE_MAX_AGE,
+  fbCookieDomain,
+  IDENTITY_HINT_COOKIE,
+  IDENTITY_MAX_AGE,
+  isFbCookie,
+  isSha256,
+  newFbp,
+  newVisitorId,
+  nextFbc,
+  VISITOR_COOKIE
+} from './meta-ids'
 
 type Fbq = ((...args: unknown[]) => void) & {
   callMethod?: (...args: unknown[]) => void
@@ -103,6 +116,23 @@ let pending: QueuedCall[] = []
 let lastPageView = ''
 let userData: Record<string, string> = {}
 let initializedWith = ''
+let identity: 'idle' | 'loading' | 'ready' = 'idle'
+
+/**
+ * Clic del anuncio con el que llegó. Vive solo en memoria hasta que acepta
+ * publicidad: si acepta páginas después, la URL ya no lo trae. Si hubo una carga
+ * completa de por medio, la página anterior de la tienda viene en el referrer.
+ */
+function landingClickId(): string | null {
+  if (typeof window === 'undefined') return null
+  const fromStore = document.referrer.startsWith(`${window.location.origin}/`) ? document.referrer : null
+  return clickIdFrom(window.location.search) ?? clickIdFrom(fromStore)
+}
+
+const landing = { fbclid: landingClickId(), at: Date.now() }
+
+/** Espera máxima por los datos recordados antes de mandar los primeros eventos. */
+const IDENTITY_TIMEOUT_MS = 700
 
 /** Eventos que también se mandan al servidor (API de Conversiones). */
 const MIRRORED = new Set(['ViewContent', 'AddToCart', 'InitiateCheckout', 'AddPaymentInfo'])
@@ -141,12 +171,26 @@ export function toPixelUserData(input: MetaUserDataInput): Record<string, string
 }
 
 /**
+ * Suma datos nuevos a los que ya se tenían. Si el correo cambia, es otra persona
+ * (o se corrigió): se descarta lo anterior para no mezclar. El external_id es
+ * del visitante y se conserva, salvo que llegue uno nuevo.
+ */
+export function combineUserData(
+  current: Record<string, string>,
+  incoming: Record<string, string>
+): Record<string, string> {
+  const otherPerson = Boolean(incoming.em && current.em && incoming.em !== current.em)
+  if (!otherPerson) return { ...current, ...incoming }
+  return { ...(current.external_id ? { external_id: current.external_id } : {}), ...incoming }
+}
+
+/**
  * Guarda los datos del comprador para la coincidencia avanzada. Si el Pixel ya
  * cargó, se vuelve a inicializar con ellos (así lo indica Meta para actualizar
  * los datos en la misma página).
  */
 export function setMetaUserData(input: MetaUserDataInput) {
-  const next = { ...userData, ...toPixelUserData(input) }
+  const next = combineUserData(userData, toPixelUserData(input))
   if (JSON.stringify(next) === JSON.stringify(userData)) return
   userData = next
   if (consented && META_PIXEL_ID && typeof window !== 'undefined' && window.fbq) {
@@ -160,15 +204,100 @@ export function setMetaUserData(input: MetaUserDataInput) {
  * pedido y no deben viajar en claro al navegador).
  */
 export function setMetaHashedUserData(hashed: Record<string, string>) {
-  const valid: Record<string, string> = {}
-  for (const [key, value] of Object.entries(hashed)) {
-    if (/^[a-f0-9]{64}$/.test(value)) valid[key] = value
-  }
-  const next = { ...userData, ...valid }
+  const next = combineUserData(userData, onlyHashed(hashed))
   if (JSON.stringify(next) === JSON.stringify(userData)) return
   userData = next
   if (consented && META_PIXEL_ID && typeof window !== 'undefined' && window.fbq) {
     initPixel(window.fbq, META_PIXEL_ID)
+  }
+}
+
+function onlyHashed(values: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(values)) if (isSha256(value)) out[key] = value
+  return out
+}
+
+function readCookie(name: string): string | null {
+  const row = document.cookie.split('; ').find((part) => part.startsWith(`${name}=`))
+  return row ? decodeURIComponent(row.slice(name.length + 1)) : null
+}
+
+function writeCookie(name: string, value: string, maxAge: number, domain?: string) {
+  const secure = window.location.protocol === 'https:' ? '; Secure' : ''
+  const scope = domain ? `; domain=${domain}` : ''
+  document.cookie = `${name}=${value}; path=/; max-age=${maxAge}; SameSite=Lax${scope}${secure}`
+}
+
+/**
+ * Deja listos external_id, _fbp y _fbc antes del primer evento, para que la copia
+ * del navegador y la del servidor lleven lo mismo desde el inicio. Solo se llama
+ * con consentimiento.
+ */
+function ensureIds() {
+  try {
+    const stored = readCookie(VISITOR_COOKIE)
+    const visitor = isSha256(stored) ? stored : newVisitorId()
+    if (visitor !== stored) writeCookie(VISITOR_COOKIE, visitor, IDENTITY_MAX_AGE)
+    userData = { ...userData, external_id: visitor }
+
+    const domain = fbCookieDomain(window.location.hostname)
+    if (!isFbCookie(readCookie('_fbp'))) writeCookie('_fbp', newFbp(), FB_COOKIE_MAX_AGE, domain)
+    const fbc = nextFbc(readCookie('_fbc'), landing.fbclid, landing.at)
+    if (fbc) writeCookie('_fbc', fbc, FB_COOKIE_MAX_AGE, domain)
+  } catch {
+    // sin identificadores propios el Pixel funciona igual
+  }
+}
+
+/**
+ * ¿Ya se puede mandar? Al visitante anónimo no se le hace esperar; a quien ya dio
+ * sus datos, solo lo que tarde la tienda en devolverlos (con tope).
+ */
+function identityReady(): boolean {
+  if (identity === 'ready') return true
+  if (identity === 'loading') return false
+  ensureIds()
+  // Con el correo en la página (checkout, compra) ya no hay nada que esperar.
+  if (userData.em || !readCookie(IDENTITY_HINT_COOKIE)) {
+    identity = 'ready'
+    return true
+  }
+  identity = 'loading'
+  // Lo primero que ocurra: llegan los datos, falla la red o se cumple el tope.
+  const done = () => {
+    if (identity !== 'loading') return
+    identity = 'ready'
+    if (consented) flush()
+  }
+  setTimeout(done, IDENTITY_TIMEOUT_MS)
+  void fetch('/api/meta/identity', { cache: 'no-store' })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data: { user?: Record<string, unknown> } | null) => {
+      // Lo que el comprador ya escribió en esta página manda sobre lo recordado.
+      if (data?.user && identity === 'loading' && !userData.em) {
+        userData = { ...onlyHashed(data.user), ...userData }
+      }
+    })
+    .catch(() => {})
+    .then(done)
+  return false
+}
+
+/** Rechazó la publicidad: se borra lo que se hubiera guardado con un permiso anterior. */
+function forgetIdentity() {
+  userData = {}
+  identity = 'idle'
+  try {
+    if (!readCookie(VISITOR_COOKIE) && !readCookie(IDENTITY_HINT_COOKIE)) return
+    const domain = fbCookieDomain(window.location.hostname)
+    for (const name of ['_fbp', '_fbc']) {
+      writeCookie(name, '', 0)
+      if (domain) writeCookie(name, '', 0, domain)
+    }
+    void fetch('/api/meta/identity', { method: 'DELETE', keepalive: true }).catch(() => {})
+  } catch {
+    // nunca romper la página por métricas
   }
 }
 
@@ -236,7 +365,7 @@ function send(args: unknown[]) {
   // El panel no cuenta como visita a la tienda ni manda sus URLs a Meta.
   if (isAdminPanelPage()) return
   const path = window.location.pathname
-  if (consented) {
+  if (consented && identityReady()) {
     loadPixel(META_PIXEL_ID)(...args)
     mirrorToServer(args)
     return
@@ -269,11 +398,17 @@ export function setMetaConsent(granted: boolean) {
     if (consented) window.fbq?.('consent', 'revoke')
     consented = false
     pending = []
+    forgetIdentity()
     return
   }
   if (consented) return
   consented = true
   window.fbq?.('consent', 'grant')
+  flush()
+}
+
+/** Manda lo que esperaba (consentimiento o datos recordados) de la página actual. */
+function flush() {
   // PageView primero, como en el snippet oficial.
   const path = window.location.pathname
   const queued = pending
