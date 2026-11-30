@@ -22,6 +22,16 @@ const nextConfig = {
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },
+  async redirects() {
+    return [
+      // Ficha de la tienda anterior que Google todavía muestra: la agenda vigente.
+      {
+        source: '/product/agenda-numerologica-2026-numerathum',
+        destination: '/productos/agenda-numerologica-2027',
+        permanent: true,
+      },
+    ];
+  },
 };
 
 export default nextConfig;
