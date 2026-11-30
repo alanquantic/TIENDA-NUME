@@ -115,7 +115,9 @@ export default async function SuccessPage() {
     city?: string;
     state?: string;
     postalCode?: string;
+    country?: string;
   };
+  const metaContext = storedMetaContext(order?.metadata);
   const metaUser =
     order && isPaid
       ? pixelHashedUserData(
@@ -128,9 +130,9 @@ export default async function SuccessPage() {
             city: shipping.city,
             state: shipping.state,
             postalCode: shipping.postalCode,
-            country: 'mx',
+            country: shipping.country ?? metaContext?.country ?? 'mx',
             // El mismo external_id que llevan sus eventos anteriores y la compra del servidor.
-            externalId: storedMetaContext(order.metadata)?.externalId ?? order.userId ?? order.customerEmail,
+            externalId: metaContext?.externalId ?? order.userId ?? order.customerEmail,
           }),
         )
       : undefined;

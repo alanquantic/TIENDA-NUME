@@ -211,7 +211,11 @@ a otros subdominios), salvo `_fbp`/`_fbc`, que usan el dominio raíz igual que e
 - **Se olvida** al cerrar sesión o al rechazar publicidad.
 - **Clic del anuncio**: el `fbclid` queda en memoria (no en el equipo) hasta que se
   acepta el banner; entonces se guarda en `_fbc`.
-- **País**: si no se conoce, el de la IP. La ciudad por IP no se manda.
+- **País**: el del envío; en compras digitales y visitantes anónimos, el de la IP (se
+  guarda en `orders.metadata.meta.country` al pagar). La ciudad por IP no se manda.
+- **Teléfono**: el número nacional toma la lada de ese país; si lo escriben con `+` se
+  respeta. Si no se reconoce la lada, no se manda (`lib/analytics/meta-country.ts`,
+  compartido por navegador y servidor).
 - **Qué esperar**: un visitante nuevo y anónimo no puede llegar a la calidad de una
   compra; no hay correo que mandar. Suben los eventos de quien ya compró, dejó su
   correo o inició sesión.

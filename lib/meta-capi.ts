@@ -21,8 +21,10 @@ import {
   isSha256,
   VISITOR_COOKIE,
 } from './analytics/meta-ids';
+import { ipCountry, normalizePhone } from './analytics/meta-country';
 import { mergeIdentity, parseIdentity, type HashedIdentity } from './meta-hashed-identity';
 
+export { normalizePhone } from './analytics/meta-country';
 export { fbcFromClickId, isFbCookie } from './analytics/meta-ids';
 
 export type MetaUserInput = {
@@ -89,20 +91,6 @@ export function normalizeEmail(value: string | null | undefined): string | null 
   return email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
 }
 
-/**
- * Teléfono solo con dígitos y con lada de país. Los de 10 dígitos son de México
- * (la tienda vende a México), así que se les antepone 52.
- */
-export function normalizePhone(value: string | null | undefined): string | null {
-  let digits = (value ?? '').replace(/\D/g, '');
-  if (!digits) return null;
-  digits = digits.replace(/^00/, '');
-  if (digits.length === 10) digits = `52${digits}`;
-  // 52 1 XXXXXXXXXX (formato viejo de celulares) → 52 XXXXXXXXXX
-  if (digits.length === 13 && digits.startsWith('521')) digits = `52${digits.slice(3)}`;
-  return digits.length >= 8 && digits.length <= 15 ? digits : null;
-}
-
 export function normalizeName(value: string | null | undefined): string | null {
   const name = lettersOnly(value ?? '');
   return name || null;
@@ -155,9 +143,10 @@ function hashedIds(input: MetaUserInput['externalId']): string[] | undefined {
 
 /** Arma user_data: cifra los datos personales y deja tal cual IP, navegador y cookies de Meta. */
 export function buildUserData(input: MetaUserInput): MetaUserData {
+  const country = normalizeCountry(input.country);
   const data: MetaUserData = {
     em: hashed(input.email, normalizeEmail),
-    ph: hashed(input.phone, normalizePhone),
+    ph: hashed(input.phone, (phone) => normalizePhone(phone, country)),
     fn: hashed(input.firstName, normalizeName),
     ln: hashed(input.lastName, normalizeName),
     ct: hashed(input.city, normalizeName),
@@ -244,7 +233,7 @@ export function requestContext(req: Request, fbclid?: string | null): MetaReques
     adConsent: hasAdConsent(cookies),
     visitorId: isSha256(visitorId) ? visitorId : null,
     identity: hasAdUserDataConsent(cookies) ? parseIdentity(readCookie(cookies, IDENTITY_COOKIE)) : {},
-    country: req.headers.get('x-vercel-ip-country'),
+    country: ipCountry(req.headers.get('x-vercel-ip-country')),
   };
 }
 
@@ -281,6 +270,8 @@ export type StoredMetaContext = {
   sourceUrl?: string | null;
   /** external_id del visitante: el mismo que llevan sus eventos anteriores. */
   externalId?: string | null;
+  /** País según la IP al pagar; los pedidos digitales no tienen dirección. */
+  country?: string | null;
 };
 
 export function storedMetaContext(metadata: unknown): StoredMetaContext | null {
@@ -324,7 +315,7 @@ export function buildPurchaseEvent(
       city: address.city,
       state: address.state,
       postalCode: address.postalCode,
-      country: address.country ?? 'mx',
+      country: address.country ?? ctx.country ?? 'mx',
       externalId: [ctx.externalId, order.userId ?? order.customerEmail],
       clientIp: ctx.clientIp,
       userAgent: ctx.userAgent,
@@ -423,7 +414,7 @@ export function buildBrowserMirrorEvent(
     city: str(user.ct),
     state: str(user.st),
     postalCode: str(user.zp),
-    country: str(user.country),
+    country: str(user.country) ?? ctx.country,
   });
   const known = mergeIdentity(
     Object.fromEntries(Object.entries(sent).map(([key, value]) => [key, value[0]])) as HashedIdentity,

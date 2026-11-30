@@ -3,6 +3,7 @@
 // de la página actual esperan en una cola y se envían al aceptar.
 
 import { isAdminPanelPage } from './admin-panel'
+import { normalizePhone } from './meta-country'
 import type { AnalyticsEventMap, AnalyticsEventName, EcommerceItem } from './events'
 import {
   clickIdFrom,
@@ -152,18 +153,17 @@ const clean = (v: string | null | undefined) => (v ?? '').trim().toLowerCase()
  * Pixel aplica el hash). Valores que ya vienen en SHA-256 se pasan tal cual.
  */
 export function toPixelUserData(input: MetaUserDataInput): Record<string, string> {
-  const phoneDigits = (input.phone ?? '').replace(/\D/g, '')
-  const phone = phoneDigits.length === 10 ? `52${phoneDigits}` : phoneDigits
-  const country = clean(input.country)
+  const given = clean(input.country)
+  const country = given === 'mexico' || given === 'méxico' ? 'mx' : given
   const data: Record<string, string> = {
     em: clean(input.email),
-    ph: phone,
+    ph: normalizePhone(input.phone, country) ?? '',
     fn: clean(input.firstName),
     ln: clean(input.lastName),
     ct: clean(input.city).replace(/\s+/g, ''),
     st: clean(input.state).replace(/\s+/g, ''),
     zp: clean(input.postalCode).replace(/\s+/g, ''),
-    country: country === 'mexico' || country === 'méxico' ? 'mx' : country,
+    country,
     external_id: clean(input.externalId)
   }
   for (const key of Object.keys(data)) if (!data[key]) delete data[key]

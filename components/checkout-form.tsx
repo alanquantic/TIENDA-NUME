@@ -95,6 +95,7 @@ export function CheckoutForm({
   paymentMethods,
   simulate = false,
   prefill = null,
+  visitorCountry = null,
 }: {
   shippingRates: ShippingRateDTO[];
   physicalProductSlugs: string[];
@@ -104,6 +105,8 @@ export function CheckoutForm({
   simulate?: boolean;
   /** Datos del cliente con sesión iniciada (editable; el checkout sigue siendo de invitado). */
   prefill?: CheckoutPrefill | null;
+  /** País según la IP (ISO de dos letras); solo para la coincidencia de anuncios. */
+  visitorCountry?: string | null;
 }) {
   const { items, reconcile } = useCart();
   const show = useToast((s) => s.show);
@@ -320,7 +323,8 @@ export function CheckoutForm({
       city: address.city,
       state: address.state,
       postalCode: address.postalCode,
-      country: 'mx',
+      // Con envío, el país del envío; lo digital se compra desde cualquier país.
+      country: requiresShipping ? country : visitorCountry ?? 'mx',
     });
   }
 

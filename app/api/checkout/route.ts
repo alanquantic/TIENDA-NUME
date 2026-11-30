@@ -172,6 +172,7 @@ export async function POST(req: Request) {
           adConsent: true,
           sourceUrl: `${baseUrl}/checkout`,
           externalId: metaCtx.visitorId,
+          country: metaCtx.country,
         },
       }
     : {};
@@ -185,7 +186,7 @@ export async function POST(req: Request) {
     city: input.shippingAddress?.city,
     state: input.shippingAddress?.state,
     postalCode: input.shippingAddress?.postalCode,
-    country: input.shippingAddress?.country ?? 'mx',
+    country: input.shippingAddress?.country ?? metaCtx.country ?? 'mx',
   });
 
   // 2) Crear pedido pending + ítems (snapshot inmutable).

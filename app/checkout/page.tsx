@@ -1,10 +1,12 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { orders, products, shippingRates } from '@/lib/db/schema';
 import { config } from '@/lib/config';
 import { getSessionUser } from '@/lib/nume-session';
 import { isEmailVerified, profileOf } from '@/lib/nume-auth';
+import { ipCountry } from '@/lib/analytics/meta-country';
 import { getAvailablePaymentMethods } from '@/lib/payments/settings';
 import {
   CheckoutForm,
@@ -101,6 +103,7 @@ export default async function CheckoutPage() {
         paymentMethods={paymentMethods.map((m) => ({ method: m.method, label: m.label }))}
         simulate={config.simulatePayments}
         prefill={prefill}
+        visitorCountry={ipCountry(headers().get('x-vercel-ip-country'))}
       />
     </div>
   );

@@ -1,3 +1,4 @@
+import { ipCountry } from './analytics/meta-country';
 import { identityCookies } from './meta-identity';
 import { isEmailVerified, profileOf, type NumeUser } from './nume-auth';
 
@@ -14,5 +15,6 @@ export function accountIdentityCookies(req: Request, user: NumeUser) {
     phone: profile?.phone,
     firstName: profile?.firstName,
     lastName: profile?.lastName,
+    country: ipCountry(req.headers.get('x-vercel-ip-country')),
   });
 }
