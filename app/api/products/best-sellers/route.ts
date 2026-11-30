@@ -12,8 +12,8 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Productos más vendidos de los últimos 30 días que hoy están en oferta, con su
- * precio vigente. Mismo criterio que "Productos más vendidos" de Métricas:
- * pedidos cobrados y reales, ordenados por importe vendido.
+ * precio vigente. Cuentan los mismos pedidos que Métricas (cobrados y reales),
+ * pero ordena por unidades: por importe ganarían siempre los cursos más caros.
  */
 export async function GET(req: Request) {
   const limit = parseLimit(new URL(req.url).searchParams.get('limit'));
@@ -32,7 +32,11 @@ export async function GET(req: Request) {
       ),
     )
     .groupBy(orderItems.productId)
-    .orderBy(desc(sql`sum(${orderItems.totalAmount})`), orderItems.productId);
+    .orderBy(
+      desc(sql`sum(${orderItems.quantity})`),
+      desc(sql`sum(${orderItems.totalAmount})`),
+      orderItems.productId,
+    );
   const ranking = sold.map((row) => row.id).filter((id): id is string => id !== null);
 
   const rows =
