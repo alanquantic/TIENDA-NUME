@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
-import { digitalAssets, products } from '@/lib/db/schema';
+import { products } from '@/lib/db/schema';
+import { prepareDigitalAsset, saveDigitalAsset, type PreparedAsset } from '@/lib/admin-digital-asset';
+import { ProtectedFileError } from '@/lib/protected-downloads';
 import { adminProductSchema } from '@/lib/validation';
 import { saveProductVariants, VariantSaveError } from '@/lib/admin-product-variants';
 
 export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => null);
@@ -27,6 +30,16 @@ export async function POST(req: Request) {
       ).filter((url) => url.length > 0),
     ),
   );
+
+  let asset: PreparedAsset;
+  try {
+    asset = await prepareDigitalAsset(d);
+  } catch (error) {
+    if (error instanceof ProtectedFileError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    throw error;
+  }
 
   const [product] = await db
     .insert(products)
@@ -63,15 +76,7 @@ export async function POST(req: Request) {
     throw error;
   }
 
-  if (d.type === 'digital' && d.fileUrl && d.fileName) {
-    await db.insert(digitalAssets).values({
-      productId: product.id,
-      fileUrl: d.fileUrl,
-      fileName: d.fileName,
-      contentType: 'application/octet-stream',
-      downloadLimit: d.downloadLimit ?? null,
-    });
-  }
+  await saveDigitalAsset(product.id, asset);
 
   return NextResponse.json({ id: product.id, slug: product.slug });
 }

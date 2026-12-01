@@ -8,6 +8,7 @@ import { cartForOrder, cartRecoveryUrl, markCartNotified, markCartPurchased } fr
 import { sendOrderConfirmation, sendOrderFailed, sendOrderNotification } from './email';
 import type { EmailAddress, OrderEmailData } from './email-templates';
 import { isTestPayment } from './payments/test-payment';
+import { isProtectedUrl, pdfPasswordFor } from './protected-files';
 import { buildPurchaseEvent, storedMetaContext } from './meta-capi';
 import { sendMetaEvents } from './meta-capi-send';
 import { isReportGeneratorConfigured, submitReport } from './report-generator';
@@ -237,7 +238,7 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
       }
     }
 
-    const links: { name: string; url: string }[] = [];
+    const links: OrderEmailData['downloads'] = [];
     for (const item of items) {
       if (item.type !== 'digital' || !item.productId) continue;
       const assets = await tx
@@ -254,7 +255,13 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
           token,
           downloadLimit: asset.downloadLimit,
         });
-        links.push({ name: asset.fileName, url: `${config.appUrl}/api/descargas/${token}` });
+        links.push({
+          name: asset.fileName,
+          url: `${config.appUrl}/api/descargas/${token}`,
+          ...(isProtectedUrl(asset.fileUrl)
+            ? { password: pdfPasswordFor(order.customerEmail), limit: asset.downloadLimit }
+            : {}),
+        });
       }
     }
 

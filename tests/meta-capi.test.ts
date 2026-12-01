@@ -14,6 +14,7 @@ import {
   requestContext,
   type MetaRequestContext,
 } from '../lib/meta-capi';
+import { ipCountry } from '../lib/analytics/meta-country';
 import { toPixelUserData } from '../lib/analytics/meta-pixel';
 
 const h = (v: string) => createHash('sha256').update(v).digest('hex');
@@ -28,6 +29,52 @@ describe('normalización para Meta', () => {
     assert.equal(normalizePhone('+52 1 449 123 4567'), '524491234567');
     assert.equal(normalizePhone('0052 449 123 4567'), '524491234567');
     assert.equal(normalizePhone('123'), null);
+    assert.equal(normalizePhone('044 449 123 4567'), '524491234567');
+    assert.equal(normalizePhone('524491234567'), '524491234567');
+  });
+
+  it('el teléfono toma la lada del país del comprador', () => {
+    assert.equal(normalizePhone('300 123 4567', 'co'), '573001234567');
+    assert.equal(normalizePhone('612 345 678', 'es'), '34612345678');
+    assert.equal(normalizePhone('(213) 555-0123', 'us'), '12135550123');
+    assert.equal(normalizePhone('11 2345 6789', 'ar'), '541123456789');
+    assert.equal(normalizePhone('9 11 2345 6789', 'ar'), '5491123456789');
+    assert.equal(normalizePhone('0414-1234567', 've'), '584141234567');
+    assert.equal(normalizePhone('5512 3456', 'gt'), '50255123456');
+    assert.equal(normalizePhone('+57 300 123 4567', 'mx'), '573001234567', 'con + manda la lada escrita');
+    assert.equal(normalizePhone('0034 612 345 678', 'mx'), '34612345678');
+    assert.equal(normalizePhone('612 345 678', 'mx'), null, 'sin lada reconocible no se inventa');
+    assert.equal(normalizePhone('300 123 4567', 'fr'), null);
+  });
+
+  it('normalizar dos veces no cambia el teléfono (navegador y luego servidor)', () => {
+    for (const [phone, country] of [
+      ['4491234567', 'mx'], ['3001234567', 'co'], ['612345678', 'es'], ['2135550123', 'us'],
+      ['1123456789', 'ar'], ['91123456789', 'ar'], ['987654321', 'pe'], ['55123456', 'gt'], ['04141234567', 've'],
+    ]) {
+      const once = normalizePhone(phone, country);
+      assert.ok(once);
+      assert.equal(normalizePhone(once, country), once, `${country} ${phone}`);
+      assert.equal(normalizePhone(once, 'mx'), once, `${country} leído como mx`);
+    }
+  });
+
+  it('país por IP: descarta lo desconocido', () => {
+    assert.equal(ipCountry('CO'), 'co');
+    for (const bad of ['XX', 'T1', '', null]) assert.equal(ipCountry(bad), null);
+  });
+
+  it('compra digital desde otro país: país y lada correctos en las dos copias', () => {
+    const server = buildUserData({ phone: '300 123 4567', country: 'co' });
+    assert.deepEqual([server.ph, server.country], [[h('573001234567')], [h('co')]]);
+    const pixel = toPixelUserData({ phone: '300 123 4567', country: 'co' });
+    assert.deepEqual([pixel.ph, pixel.country], ['573001234567', 'co']);
+    const mirrored = buildBrowserMirrorEvent(
+      { event_name: 'InitiateCheckout', event_id: 'x-1', event_source_url: 'https://tienda.example/', user: pixel },
+      { clientIp: '1.1.1.1', userAgent: 'UA', fbp: null, fbc: null, adConsent: true, visitorId: null, identity: {}, country: 'co' },
+      { appHost: 'tienda.example' },
+    );
+    assert.deepEqual(mirrored?.user_data.ph, server.ph);
   });
 
   it('nombres sin acentos ni espacios y países en ISO', () => {
@@ -96,6 +143,9 @@ describe('consentimiento y contexto de la petición', () => {
       fbp: 'fb.1.1.111',
       fbc: 'fb.1.2.abc',
       adConsent: true,
+      visitorId: null,
+      identity: {},
+      country: null,
     });
   });
 });
@@ -136,7 +186,26 @@ describe('eventos de servidor', () => {
     assert.equal(event.user_data.fbc, 'fb.1.2.abc');
   });
 
-  const ctx: MetaRequestContext = { clientIp: '200.1.2.3', userAgent: 'UA', fbp: null, fbc: null, adConsent: true };
+  it('Purchase sin dirección usa el país guardado al pagar; con envío, el del envío', () => {
+    const digital = { ...order, customerPhone: '3001234567', shippingAddress: null };
+    const abroad = { ...digital, metadata: { meta: { adConsent: true, country: 'co' } } };
+    const build = (o: typeof order | typeof abroad) => buildPurchaseEvent(o, items, { appUrl: 'https://t.example' }).user_data;
+    assert.deepEqual([build(abroad).country, build(abroad).ph], [[h('co')], [h('573001234567')]]);
+    const shipped = { ...abroad, shippingAddress: { city: 'León', country: 'MX' } };
+    assert.deepEqual(build(shipped as unknown as typeof order).country, [h('mx')]);
+    assert.deepEqual(build({ ...digital, metadata: { meta: { adConsent: true } } } as unknown as typeof order).country, [h('mx')], 'pedidos anteriores');
+  });
+
+  const ctx: MetaRequestContext = {
+    clientIp: '200.1.2.3',
+    userAgent: 'UA',
+    fbp: null,
+    fbc: null,
+    adConsent: true,
+    visitorId: null,
+    identity: {},
+    country: null,
+  };
 
   it('acepta la copia de un evento del embudo de la propia tienda', () => {
     const event = buildBrowserMirrorEvent(

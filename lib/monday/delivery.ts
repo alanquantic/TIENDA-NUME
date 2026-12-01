@@ -1,6 +1,6 @@
 import { buildAgenda2027Payload } from './agenda-2027';
 import { buildAgenda2026Payload } from './agenda-2026';
-import { buildNumerathumPayload, numerathumOrderReference, NUMERATHUM_ORDER_COLUMN } from './numerathum';
+import { buildNumerathumPayload, numerathumDestinationGroup, numerathumOrderReference, NUMERATHUM_ORDER_COLUMN } from './numerathum';
 import { buildLibroPayload } from './libro';
 import { buildArithmaxPayload, arithmaxOrderReference, ARITHMAX_ORDER_COLUMN } from './arithmax';
 import { buildCoursePayload, courseOrderReference, COURSES_ORDER_COLUMN } from './courses';
@@ -49,7 +49,9 @@ export async function deliverMondayOrder(orderId: string, store: MondayDeliveryS
       : isCourse ? COURSES_ORDER_COLUMN : isReport ? REPORTS_ORDER_COLUMN : 'texto';
     const existing = await client.inspectOrder(job.boardId, reference, orderColumn);
     let itemId = existing.itemId;
+    let groupId = job.groupId;
     if (!itemId) {
+      if (isNumerathum) groupId = numerathumDestinationGroup(job.boardId, groupId);
       const payload = isNumerathum
         ? buildNumerathumPayload(order, items, { productId: job.productId })
         : isArithmax
@@ -64,12 +66,12 @@ export async function deliverMondayOrder(orderId: string, store: MondayDeliveryS
         ? buildAgenda2026Payload(order, items, { productId: job.productId, postalColumnType: existing.postalColumnType })
         : buildAgenda2027Payload(order, items, { productId: job.productId, postalColumnType: existing.postalColumnType });
       itemId = await client.createPurchaseItem({
-        boardId: job.boardId, groupId: job.groupId, orderId, payload, kind: job.kind,
+        boardId: job.boardId, groupId, orderId, payload, kind: job.kind,
         idempotencySuffix: reference !== order.number ? job.productId : undefined,
       });
     }
     await store.finish(orderId, job.claimId!, {
-      ...job, status: 'sent', itemId, sentAt: new Date().toISOString(), error: undefined,
+      ...job, groupId, status: 'sent', itemId, sentAt: new Date().toISOString(), error: undefined,
       claimId: undefined, startedAt: undefined, nextAttemptAt: undefined,
     });
     return 'sent' as const;

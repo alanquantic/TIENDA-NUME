@@ -7,7 +7,8 @@ import {
 export const LEGACY_NUMERATHUM_PRODUCT_ID = '44759e92-c983-41f8-8ff4-c9e972d3bebb';
 export const NUMERATHUM_PRODUCT_ID = 'bd660507-5d23-4451-a261-888bd8a5621e';
 export const NUMERATHUM_BOARD_ID = '18379779965';
-export const NUMERATHUM_GROUP_ID = 'group_mkxprje7';
+export const NUMERATHUM_GROUP_ID = 'group_mm9kq4jy';
+const NUMERATHUM_2025_GROUP_ID = 'group_mkxprje7';
 export const NUMERATHUM_JOB_KEY = 'mondayNumerathum';
 export const NUMERATHUM_ORDER_COLUMN = '__pedido_web';
 
@@ -37,15 +38,23 @@ export function numerathumOrderReference(orderNumber: string, productId: string)
   return plan ? `${orderNumber}:${plan.slug}` : orderNumber;
 }
 
+export function numerathumDestinationGroup(boardId: string, groupId: string) {
+  if (boardId === NUMERATHUM_BOARD_ID && groupId === NUMERATHUM_2025_GROUP_ID) {
+    return NUMERATHUM_GROUP_ID;
+  }
+  return groupId;
+}
+
 export function initialNumerathumJob(
   order: MondayOrder, items: MondayItem[], options: MondayJobOptions = {},
   productId = numerathumProductId(MONDAY_NUMERATHUM_PLANS[0]),
 ) {
   if (productId === LEGACY_NUMERATHUM_PRODUCT_ID || !planForProduct(productId)) return null;
+  const boardId = options.boardId ?? NUMERATHUM_BOARD_ID;
   return initialProductJob(order, items, {
     productId,
-    boardId: options.boardId ?? NUMERATHUM_BOARD_ID,
-    groupId: options.groupId ?? NUMERATHUM_GROUP_ID,
+    boardId,
+    groupId: numerathumDestinationGroup(boardId, options.groupId ?? NUMERATHUM_GROUP_ID),
     kind: 'numerathum', syncTestOrders: options.syncTestOrders,
   });
 }

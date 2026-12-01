@@ -189,6 +189,41 @@ que el navegador, así Meta deduplica.
 - **Consentimiento**: nada se manda a Meta si el visitante no aceptó cookies de
   publicidad (`tienda_consent.s.ad_storage = granted`). Los pagos de prueba no se mandan.
 
+### Identidad del visitante (calidad de coincidencia)
+
+Todo requiere consentimiento de publicidad. Las cookies son de la tienda (no viajan
+a otros subdominios), salvo `_fbp`/`_fbc`, que usan el dominio raíz igual que el Pixel.
+
+| Cookie | Qué es | Quién la crea | Duración |
+|---|---|---|---|
+| `nume_vid` | Visitante anónimo, 64 hexadecimales al azar. Es el `external_id` de todos los eventos, incluida la compra | Navegador; el servidor la renueva | 180 días |
+| `_fbp`, `_fbc` | Las de Meta. Se crean antes del primer evento y el servidor las renueva sin cambiar su valor (Safari recorta las que nacen en JavaScript) | Navegador | 90 días |
+| `nume_mid` | Correo, teléfono, nombre, ciudad, estado, CP y país del comprador, **solo en SHA-256**. httpOnly. Sin fecha de nacimiento | Servidor, además exige `ad_user_data = granted` | 180 días |
+| `nume_mk` | Aviso de que existe `nume_mid`; sin él no se consulta nada | Servidor | 180 días |
+
+- **Cuándo se recuerda a alguien**: al escribir su correo en el checkout
+  (`/api/cart/guardar`), al pagar (`/api/checkout`) y con sesión iniciada
+  (`/api/cuenta/login`, `/api/cuenta/session`; el equipo con rol admin no cuenta).
+- **Cómo se usa**: el servidor completa con ella sus eventos, y el Pixel la pide a
+  `/api/meta/identity` antes del primer evento (tope de 700 ms, solo si existe
+  `nume_mk`). Esto también mejora la API hospedada por Meta, que copia los datos del Pixel.
+- **Nunca se mezclan dos personas**: si cambia el correo, se descarta lo anterior.
+- **Se olvida** al cerrar sesión o al rechazar publicidad.
+- **Clic del anuncio**: el `fbclid` queda en memoria (no en el equipo) hasta que se
+  acepta el banner; entonces se guarda en `_fbc`.
+- **País**: el del envío; en compras digitales y visitantes anónimos, el de la IP (se
+  guarda en `orders.metadata.meta.country` al pagar). La ciudad por IP no se manda.
+- **Teléfono**: el número nacional toma la lada de ese país; si lo escriben con `+` se
+  respeta. Si no se reconoce la lada, no se manda (`lib/analytics/meta-country.ts`,
+  compartido por navegador y servidor).
+- **Qué esperar**: un visitante nuevo y anónimo no puede llegar a la calidad de una
+  compra; no hay correo que mandar. Suben los eventos de quien ya compró, dejó su
+  correo o inició sesión.
+- **Versión de la API**: v25.0 (vence el 29 de julio de 2028).
+
+Código: `lib/analytics/meta-ids.ts` (compartido), `lib/meta-identity.ts`,
+`lib/meta-hashed-identity.ts`, `lib/meta-account.ts`. Pruebas: `tests/meta-identity.test.ts`.
+
 Variables en Vercel: `META_CAPI_ACCESS_TOKEN` (obligatoria para activar el envío),
 `NEXT_PUBLIC_META_PIXEL_ID` y, opcional, `META_CAPI_TEST_EVENT_CODE` para ver los
 eventos en "Probar eventos". Sin token, la tienda funciona igual y no manda nada

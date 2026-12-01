@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AgendaShippingNotice, hasAgendaShippingNotice } from '@/components/agenda-shipping-notice';
 import { cartItemToGaItem, inferCurrency, itemsValue, setMetaUserData, track } from '@/lib/analytics';
 import { readCartToken, useCart, writeCartToken } from '@/lib/cart-store';
 import { useToast } from '@/lib/toast-store';
@@ -94,6 +95,7 @@ export function CheckoutForm({
   paymentMethods,
   simulate = false,
   prefill = null,
+  visitorCountry = null,
 }: {
   shippingRates: ShippingRateDTO[];
   physicalProductSlugs: string[];
@@ -103,6 +105,8 @@ export function CheckoutForm({
   simulate?: boolean;
   /** Datos del cliente con sesión iniciada (editable; el checkout sigue siendo de invitado). */
   prefill?: CheckoutPrefill | null;
+  /** País según la IP (ISO de dos letras); solo para la coincidencia de anuncios. */
+  visitorCountry?: string | null;
 }) {
   const { items, reconcile } = useCart();
   const show = useToast((s) => s.show);
@@ -319,7 +323,8 @@ export function CheckoutForm({
       city: address.city,
       state: address.state,
       postalCode: address.postalCode,
-      country: 'mx',
+      // Con envío, el país del envío; lo digital se compra desde cualquier país.
+      country: requiresShipping ? country : visitorCountry ?? 'mx',
     });
   }
 
@@ -480,6 +485,9 @@ export function CheckoutForm({
       className="grid lg:grid-cols-3 gap-8 pb-24 lg:pb-0"
     >
       <div className="lg:col-span-2 space-y-8">
+        {items.some((item) => hasAgendaShippingNotice(item.productId)) && (
+          <AgendaShippingNotice />
+        )}
         <section className="space-y-3">
           <h2 className="text-xl font-semibold">Tus datos</h2>
           <div className="grid grid-cols-2 gap-3">
@@ -518,6 +526,7 @@ export function CheckoutForm({
               placeholder="tu@correo.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              onBlur={shareBuyerWithMeta}
               className={inputCls}
             />
             <span className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">

@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
+import { isProtectedUrl, pdfPasswordFor } from '@/lib/protected-files';
 import {
   digitalAssets,
   downloadGrants,
@@ -13,7 +14,7 @@ import {
 import { formatDecimal } from '@/lib/money';
 import type { EcommerceItem } from '@/lib/analytics';
 import { PurchaseTracker } from '@/components/analytics/purchase-tracker';
-import { buildUserData, pixelHashedUserData } from '@/lib/meta-capi';
+import { buildUserData, pixelHashedUserData, storedMetaContext } from '@/lib/meta-capi';
 import { ClearCart } from '@/components/clear-cart';
 import { PendingPaymentRefresh } from '@/components/pending-payment-refresh';
 import { ORDER_ACCESS_COOKIE, readOrderAccess } from '@/lib/order-access';
@@ -51,6 +52,7 @@ export default async function SuccessPage() {
         .select({
           token: downloadGrants.token,
           fileName: digitalAssets.fileName,
+          fileUrl: digitalAssets.fileUrl,
         })
         .from(downloadGrants)
         .innerJoin(digitalAssets, eq(downloadGrants.digitalAssetId, digitalAssets.id))
@@ -115,7 +117,9 @@ export default async function SuccessPage() {
     city?: string;
     state?: string;
     postalCode?: string;
+    country?: string;
   };
+  const metaContext = storedMetaContext(order?.metadata);
   const metaUser =
     order && isPaid
       ? pixelHashedUserData(
@@ -128,8 +132,9 @@ export default async function SuccessPage() {
             city: shipping.city,
             state: shipping.state,
             postalCode: shipping.postalCode,
-            country: 'mx',
-            externalId: order.userId ?? order.customerEmail,
+            country: shipping.country ?? metaContext?.country ?? 'mx',
+            // El mismo external_id que llevan sus eventos anteriores y la compra del servidor.
+            externalId: metaContext?.externalId ?? order.userId ?? order.customerEmail,
           }),
         )
       : undefined;
@@ -399,6 +404,12 @@ export default async function SuccessPage() {
           <p className="mb-3 text-sm text-[hsl(var(--muted-foreground))]">
             👇 Da clic en un botón para descargar tu archivo.
           </p>
+          {order && downloads.some((download) => isProtectedUrl(download.fileUrl)) && (
+            <p className="mb-3 rounded-lg border border-[hsl(var(--primary)/0.2)] bg-[hsl(var(--primary-soft))] px-4 py-3 text-base">
+              🔒 Tu contraseña para abrir el archivo es tu correo, en minúsculas:{' '}
+              <strong className="break-all">{pdfPasswordFor(order.customerEmail)}</strong>
+            </p>
+          )}
           <ul className="space-y-2">
             {downloads.map((download) => (
               <li key={download.token}>

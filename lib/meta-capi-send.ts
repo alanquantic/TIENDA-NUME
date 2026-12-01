@@ -10,7 +10,8 @@ import type { MetaServerEvent } from './meta-capi';
 //   NEXT_PUBLIC_META_PIXEL_ID  el mismo Pixel del navegador
 //   META_CAPI_TEST_EVENT_CODE  opcional: código de "Probar eventos" para verlos en vivo
 
-const GRAPH_VERSION = 'v21.0';
+// v21.0 vence el 21 de enero de 2027; v25.0, el 29 de julio de 2028.
+const GRAPH_VERSION = 'v25.0';
 const TIMEOUT_MS = 4000;
 
 export function isMetaCapiConfigured(): boolean {

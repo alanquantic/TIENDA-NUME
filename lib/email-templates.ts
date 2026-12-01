@@ -60,7 +60,8 @@ export type OrderEmailData = {
   requiresShipping: boolean;
   shippingMethod: string | null;
   shippingAddress: EmailAddress | null;
-  downloads: { name: string; url: string }[];
+  // Con `password`, el archivo está protegido y se abre con ella.
+  downloads: { name: string; url: string; password?: string; limit?: number | null }[];
   reports?: { name: string; url: string }[];
   pendingReports?: { name: string }[];
   // Avisos según lo comprado (membresía, licencia, certificación).
@@ -249,12 +250,26 @@ function downloadsBlock(data: OrderEmailData): string {
     )
     .join('');
 
+  const locked = data.downloads.find((download) => download.password);
+  const lockedNote = locked
+    ? `
+      <tr><td style="padding:12px 14px;background-color:#f7ebf5;border-radius:10px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+        🔒 <strong>Tu contraseña para abrir el archivo es tu correo:</strong><br />
+        <strong style="color:${BRAND.purple};font-size:17px;">${esc(locked.password!)}</strong><br />
+        Escríbela en minúsculas y sin espacios.${
+          locked.limit ? ` Puedes descargar tu archivo hasta <strong>${locked.limit} veces</strong>: guárdalo en tus aparatos.` : ''
+        }
+      </td></tr>
+      <tr><td style="height:10px;line-height:10px;font-size:0;">&nbsp;</td></tr>`
+    : '';
+
   return `
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 4px;">
       <tr><td style="font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:${BRAND.muted};padding-bottom:8px;">Tus descargas</td></tr>
       <tr><td style="padding-bottom:10px;font-size:15px;line-height:1.6;color:${BRAND.text};">
         👇 <strong>Da clic en cada botón morado</strong> para descargar tu archivo.
       </td></tr>
+      ${lockedNote}
       ${buttons}
     </table>`;
 }

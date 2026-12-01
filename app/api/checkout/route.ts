@@ -15,6 +15,7 @@ import { createMpPreference } from '@/lib/payments/mercadopago';
 import { createPpOrder } from '@/lib/payments/paypal';
 import { orderAccessCookie } from '@/lib/order-access';
 import { requestContext } from '@/lib/meta-capi';
+import { identityCookies } from '@/lib/meta-identity';
 import {
   reportsForSlug,
   AGENDA_2025_COLORS,
@@ -170,9 +171,23 @@ export async function POST(req: Request) {
           userAgent: metaCtx.userAgent,
           adConsent: true,
           sourceUrl: `${baseUrl}/checkout`,
+          externalId: metaCtx.visitorId,
+          country: metaCtx.country,
         },
       }
     : {};
+
+  // Solo con consentimiento: recuerda al comprador (en SHA-256) para sus siguientes visitas.
+  const buyerCookies = identityCookies(req, {
+    email: input.email,
+    phone: input.phone,
+    firstName: input.firstName,
+    lastName: input.lastName,
+    city: input.shippingAddress?.city,
+    state: input.shippingAddress?.state,
+    postalCode: input.shippingAddress?.postalCode,
+    country: input.shippingAddress?.country ?? metaCtx.country ?? 'mx',
+  });
 
   // 2) Crear pedido pending + ítems (snapshot inmutable).
   const number = generateOrderNumber();
@@ -290,6 +305,7 @@ export async function POST(req: Request) {
     }
     const res = NextResponse.json({ url: `${baseUrl}/checkout/success` });
     res.cookies.set(orderAccessCookie(order.id));
+    for (const cookie of buyerCookies) res.cookies.set(cookie);
     return res;
   }
 
@@ -356,5 +372,6 @@ export async function POST(req: Request) {
 
   const res = NextResponse.json({ url: checkoutUrl });
   res.cookies.set(orderAccessCookie(order.id));
+  for (const cookie of buyerCookies) res.cookies.set(cookie);
   return res;
 }

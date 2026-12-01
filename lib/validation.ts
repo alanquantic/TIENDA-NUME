@@ -195,6 +195,8 @@ export const adminProductSchema = z
     fileUrl: z.string().url().nullish().or(z.literal('')),
     fileName: z.string().trim().nullish(),
     downloadLimit: z.number().int().positive().nullish(),
+    // PDF con contraseña (el correo de compra) y sin enlace público.
+    protectFile: z.boolean().default(false),
     // Oferta (opcional). Fechas en ISO; vacías = sin límite en ese extremo.
     salePrice: z
       .string()
@@ -224,7 +226,11 @@ export const adminProductSchema = z
       message: 'Si capturas un archivo digital, incluye URL y nombre de archivo.',
       path: ['fileUrl'],
     },
-  );
+  )
+  .refine((d) => !d.protectFile || d.type !== 'digital' || !d.fileUrl || !!d.downloadLimit, {
+    message: 'Un archivo protegido necesita límite de descargas (por ejemplo, 5).',
+    path: ['downloadLimit'],
+  });
 
 export type AdminProductInput = z.infer<typeof adminProductSchema>;
 

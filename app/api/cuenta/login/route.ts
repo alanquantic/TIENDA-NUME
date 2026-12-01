@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { accountIdentityCookies } from '@/lib/meta-account';
 import { rejectCrossSite } from '@/lib/request-guard';
 import {
   createAccessCookie,
@@ -33,6 +34,7 @@ export async function POST(req: NextRequest) {
     const res = NextResponse.json({ ok: true, email: session.user.email });
     res.cookies.set(createAccessCookie(session.access_token));
     res.cookies.set(createRefreshCookie(session.refresh_token));
+    for (const cookie of accountIdentityCookies(req, session.user)) res.cookies.set(cookie);
     return res;
   } catch (error) {
     if (error instanceof NumeApiError) {

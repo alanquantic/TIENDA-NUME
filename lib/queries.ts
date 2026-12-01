@@ -333,14 +333,16 @@ export async function reconcileCart(
 /** Agenda 2027 a la que se invita al agregar una agenda anterior (o null). */
 export async function getAgendaUpsellTarget(): Promise<UpsellTarget | null> {
   const rows = await db
-    .select({ slug: products.slug, name: products.name })
+    .select({ slug: products.slug, name: products.name, type: products.type })
     .from(products)
     .innerJoin(categories, eq(products.categoryId, categories.id))
     .where(and(eq(products.status, 'active'), eq(categories.slug, AGENDA_CATEGORY_SLUG)))
     .orderBy(desc(products.createdAt));
   const current = rows.filter((r) => CURRENT_YEAR_MATCH.test(r.slug));
-  // Si hay varios productos 2027, se prefiere la agenda (no un kit o planeador).
-  const target = current.find((r) => r.slug.startsWith('agenda-')) ?? current[0];
+  // Si hay varios productos 2027, se prefiere la agenda (no un kit o planeador) y,
+  // entre la impresa y el PDF, la impresa.
+  const agendas = current.filter((r) => r.slug.startsWith('agenda-'));
+  const target = agendas.find((r) => r.type === 'physical') ?? agendas[0] ?? current[0];
   return target ? { href: `/productos/${target.slug}`, name: target.name } : null;
 }
 

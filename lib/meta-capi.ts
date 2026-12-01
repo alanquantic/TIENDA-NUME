@@ -13,6 +13,19 @@
 // https://developers.facebook.com/docs/marketing-api/conversions-api/parameters/customer-information-parameters
 
 import { createHash } from 'node:crypto';
+import {
+  clickIdFrom,
+  fbcFromClickId,
+  IDENTITY_COOKIE,
+  isFbCookie,
+  isSha256,
+  VISITOR_COOKIE,
+} from './analytics/meta-ids';
+import { ipCountry, normalizePhone } from './analytics/meta-country';
+import { mergeIdentity, parseIdentity, type HashedIdentity } from './meta-hashed-identity';
+
+export { normalizePhone } from './analytics/meta-country';
+export { fbcFromClickId, isFbCookie } from './analytics/meta-ids';
 
 export type MetaUserInput = {
   email?: string | null;
@@ -24,7 +37,8 @@ export type MetaUserInput = {
   postalCode?: string | null;
   country?: string | null;
   birthDate?: string | null; // YYYY-MM-DD
-  externalId?: string | null;
+  /** Meta acepta varios: el visitante y, si se conoce, el cliente. */
+  externalId?: string | null | (string | null | undefined)[];
   clientIp?: string | null;
   userAgent?: string | null;
   fbp?: string | null;
@@ -77,20 +91,6 @@ export function normalizeEmail(value: string | null | undefined): string | null 
   return email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
 }
 
-/**
- * Teléfono solo con dígitos y con lada de país. Los de 10 dígitos son de México
- * (la tienda vende a México), así que se les antepone 52.
- */
-export function normalizePhone(value: string | null | undefined): string | null {
-  let digits = (value ?? '').replace(/\D/g, '');
-  if (!digits) return null;
-  digits = digits.replace(/^00/, '');
-  if (digits.length === 10) digits = `52${digits}`;
-  // 52 1 XXXXXXXXXX (formato viejo de celulares) → 52 XXXXXXXXXX
-  if (digits.length === 13 && digits.startsWith('521')) digits = `52${digits.slice(3)}`;
-  return digits.length >= 8 && digits.length <= 15 ? digits : null;
-}
-
 export function normalizeName(value: string | null | undefined): string | null {
   const name = lettersOnly(value ?? '');
   return name || null;
@@ -122,46 +122,48 @@ export function normalizeBirthDate(value: string | null | undefined): string | n
   return match ? `${match[1]}${match[2]}${match[3]}` : null;
 }
 
-function hashed(value: string | null): string[] | undefined {
-  return value ? [sha256(value)] : undefined;
+/** Normaliza y cifra. Lo que ya llega en SHA-256 se deja igual (cifrarlo otra vez lo inutiliza). */
+function hashed(
+  value: string | null | undefined,
+  normalize: (value: string | null | undefined) => string | null,
+): string[] | undefined {
+  const raw = value?.trim();
+  if (isSha256(raw)) return [raw];
+  const normalized = normalize(raw);
+  return normalized ? [sha256(normalized)] : undefined;
+}
+
+function hashedIds(input: MetaUserInput['externalId']): string[] | undefined {
+  const ids = (Array.isArray(input) ? input : [input])
+    .map((id) => id?.trim().toLowerCase())
+    .filter((id): id is string => Boolean(id))
+    .map((id) => (isSha256(id) ? id : sha256(id)));
+  return ids.length ? Array.from(new Set(ids)) : undefined;
 }
 
 /** Arma user_data: cifra los datos personales y deja tal cual IP, navegador y cookies de Meta. */
 export function buildUserData(input: MetaUserInput): MetaUserData {
+  const country = normalizeCountry(input.country);
   const data: MetaUserData = {
-    em: hashed(normalizeEmail(input.email)),
-    ph: hashed(normalizePhone(input.phone)),
-    fn: hashed(normalizeName(input.firstName)),
-    ln: hashed(normalizeName(input.lastName)),
-    ct: hashed(normalizeName(input.city)),
-    st: hashed(normalizeName(input.state)),
-    zp: hashed(normalizePostalCode(input.postalCode)),
-    country: hashed(normalizeCountry(input.country)),
-    db: hashed(normalizeBirthDate(input.birthDate)),
-    external_id: input.externalId?.trim() ? [sha256(input.externalId.trim().toLowerCase())] : undefined,
+    em: hashed(input.email, normalizeEmail),
+    ph: hashed(input.phone, (phone) => normalizePhone(phone, country)),
+    fn: hashed(input.firstName, normalizeName),
+    ln: hashed(input.lastName, normalizeName),
+    ct: hashed(input.city, normalizeName),
+    st: hashed(input.state, normalizeName),
+    zp: hashed(input.postalCode, normalizePostalCode),
+    country: hashed(input.country, normalizeCountry),
+    db: hashed(input.birthDate, normalizeBirthDate),
+    external_id: hashedIds(input.externalId),
     client_ip_address: input.clientIp?.trim() || undefined,
     client_user_agent: input.userAgent?.trim() || undefined,
-    fbp: isFbCookie(input.fbp) ? input.fbp! : undefined,
-    fbc: isFbCookie(input.fbc) ? input.fbc! : undefined,
+    fbp: isFbCookie(input.fbp) ? input.fbp : undefined,
+    fbc: isFbCookie(input.fbc) ? input.fbc : undefined,
   };
   for (const key of Object.keys(data) as (keyof MetaUserData)[]) {
     if (data[key] === undefined) delete data[key];
   }
   return data;
-}
-
-/** _fbp / _fbc tienen la forma fb.<n>.<timestamp>.<valor>. */
-export function isFbCookie(value: string | null | undefined): boolean {
-  return typeof value === 'string' && /^fb\.\d\.\d+\.\S+$/.test(value) && value.length < 500;
-}
-
-/**
- * fbc a partir del fbclid del anuncio, para cuando la cookie _fbc todavía no
- * existe (p. ej. el Pixel no cargó). Formato: fb.1.<ms>.<fbclid>.
- */
-export function fbcFromClickId(fbclid: string | null | undefined, now = Date.now()): string | null {
-  const id = fbclid?.trim();
-  return id && /^[\w-]{10,500}$/.test(id) ? `fb.1.${now}.${id}` : null;
 }
 
 /** Primera IP de x-forwarded-for (la del visitante en Vercel). */
@@ -185,16 +187,24 @@ export function readCookie(cookieHeader: string | null, name: string): string | 
   return null;
 }
 
+function consentSettings(cookieHeader: string | null): { ad_storage?: string; ad_user_data?: string } {
+  const raw = readCookie(cookieHeader, 'tienda_consent');
+  if (!raw) return {};
+  try {
+    return (JSON.parse(raw) as { s?: Record<string, string> } | null)?.s ?? {};
+  } catch {
+    return {};
+  }
+}
+
 /** ¿El visitante aceptó cookies de publicidad? (cookie del banner de la tienda). */
 export function hasAdConsent(cookieHeader: string | null): boolean {
-  const raw = readCookie(cookieHeader, 'tienda_consent');
-  if (!raw) return false;
-  try {
-    const parsed = JSON.parse(raw) as { s?: { ad_storage?: string } };
-    return parsed?.s?.ad_storage === 'granted';
-  } catch {
-    return false;
-  }
+  return consentSettings(cookieHeader).ad_storage === 'granted';
+}
+
+/** ¿Aceptó además que sus datos se usen para publicidad? Necesario para recordarlos. */
+export function hasAdUserDataConsent(cookieHeader: string | null): boolean {
+  return hasAdConsent(cookieHeader) && consentSettings(cookieHeader).ad_user_data === 'granted';
 }
 
 export type MetaRequestContext = {
@@ -203,17 +213,27 @@ export type MetaRequestContext = {
   fbp: string | null;
   fbc: string | null;
   adConsent: boolean;
+  /** external_id del visitante (cookie propia). */
+  visitorId: string | null;
+  /** Datos del comprador recordados, en SHA-256. */
+  identity: HashedIdentity;
+  /** País según la IP. La ciudad no se usa: en celulares suele salir mal. */
+  country: string | null;
 };
 
 /** Lo que se toma de la petición del visitante para enriquecer el evento. */
 export function requestContext(req: Request, fbclid?: string | null): MetaRequestContext {
   const cookies = req.headers.get('cookie');
+  const visitorId = readCookie(cookies, VISITOR_COOKIE);
   return {
     clientIp: clientIpFrom(req.headers),
     userAgent: req.headers.get('user-agent'),
     fbp: readCookie(cookies, '_fbp'),
     fbc: readCookie(cookies, '_fbc') ?? fbcFromClickId(fbclid),
     adConsent: hasAdConsent(cookies),
+    visitorId: isSha256(visitorId) ? visitorId : null,
+    identity: hasAdUserDataConsent(cookies) ? parseIdentity(readCookie(cookies, IDENTITY_COOKIE)) : {},
+    country: ipCountry(req.headers.get('x-vercel-ip-country')),
   };
 }
 
@@ -248,6 +268,10 @@ export type StoredMetaContext = {
   userAgent?: string | null;
   adConsent?: boolean;
   sourceUrl?: string | null;
+  /** external_id del visitante: el mismo que llevan sus eventos anteriores. */
+  externalId?: string | null;
+  /** País según la IP al pagar; los pedidos digitales no tienen dirección. */
+  country?: string | null;
 };
 
 export function storedMetaContext(metadata: unknown): StoredMetaContext | null {
@@ -291,8 +315,8 @@ export function buildPurchaseEvent(
       city: address.city,
       state: address.state,
       postalCode: address.postalCode,
-      country: address.country ?? 'mx',
-      externalId: order.userId ?? order.customerEmail,
+      country: address.country ?? ctx.country ?? 'mx',
+      externalId: [ctx.externalId, order.userId ?? order.customerEmail],
       clientIp: ctx.clientIp,
       userAgent: ctx.userAgent,
       fbp: ctx.fbp,
@@ -382,6 +406,20 @@ export function buildBrowserMirrorEvent(
   if (!sourceUrl) return null;
 
   const user = (body.user && typeof body.user === 'object' ? body.user : {}) as Record<string, unknown>;
+  const sent = buildUserData({
+    email: str(user.em),
+    phone: str(user.ph),
+    firstName: str(user.fn),
+    lastName: str(user.ln),
+    city: str(user.ct),
+    state: str(user.st),
+    postalCode: str(user.zp),
+    country: str(user.country) ?? ctx.country,
+  });
+  const known = mergeIdentity(
+    Object.fromEntries(Object.entries(sent).map(([key, value]) => [key, value[0]])) as HashedIdentity,
+    ctx.identity,
+  );
   return {
     event_name: name,
     event_time: Math.floor((opts.now ?? Date.now()) / 1000),
@@ -389,19 +427,20 @@ export function buildBrowserMirrorEvent(
     action_source: 'website',
     event_source_url: sourceUrl,
     user_data: buildUserData({
-      email: str(user.em),
-      phone: str(user.ph),
-      firstName: str(user.fn),
-      lastName: str(user.ln),
-      city: str(user.ct),
-      state: str(user.st),
-      postalCode: str(user.zp),
-      country: str(user.country),
-      externalId: str(user.external_id),
+      email: known.em,
+      phone: known.ph,
+      firstName: known.fn,
+      lastName: known.ln,
+      city: known.ct,
+      state: known.st,
+      postalCode: known.zp,
+      country: known.country ?? ctx.country,
+      externalId: ctx.visitorId ?? str(user.external_id),
       clientIp: ctx.clientIp,
       userAgent: ctx.userAgent,
       fbp: ctx.fbp,
-      fbc: ctx.fbc,
+      // Llegó de un anuncio y la cookie aún no existe: se arma con el fbclid de la URL.
+      fbc: ctx.fbc ?? fbcFromClickId(clickIdFrom(sourceUrl), opts.now),
     }),
     custom_data: pickCustomData(body.custom_data),
   };
