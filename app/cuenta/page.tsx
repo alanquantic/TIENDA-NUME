@@ -14,6 +14,7 @@ import {
 import { formatDecimal } from '@/lib/money';
 import { displayNameOf, isEmailVerified, type NumeMembershipTier } from '@/lib/nume-auth';
 import { getSessionUser } from '@/lib/nume-session';
+import { isProtectedUrl, pdfPasswordFor } from '@/lib/protected-files';
 import { NUME_SITE_URL } from '@/lib/nume-site';
 import { AccountLogoutButton } from '@/components/account-logout-button';
 import { AccountResendVerification } from '@/components/account-resend-verification';
@@ -99,6 +100,9 @@ export default async function AccountPage() {
             orderId: downloadGrants.orderId,
             token: downloadGrants.token,
             fileName: digitalAssets.fileName,
+            fileUrl: digitalAssets.fileUrl,
+            used: downloadGrants.downloadsUsed,
+            limit: downloadGrants.downloadLimit,
           })
           .from(downloadGrants)
           .innerJoin(digitalAssets, eq(downloadGrants.digitalAssetId, digitalAssets.id))
@@ -248,6 +252,13 @@ export default async function AccountPage() {
                   </ul>
                 )}
 
+                {orderDownloads.some((download) => isProtectedUrl(download.fileUrl)) && (
+                  <p className="mt-4 text-sm text-[hsl(var(--muted-foreground))]">
+                    🔒 Los archivos protegidos se abren con tu correo, en minúsculas:{' '}
+                    <strong className="break-all">{pdfPasswordFor(order.customerEmail)}</strong>
+                  </p>
+                )}
+
                 {(orderDownloads.length > 0 || readyReports.length > 0) && (
                   <div className="mt-4 flex flex-wrap gap-2 border-t border-[hsl(var(--border))] pt-3">
                     {orderDownloads.map((download) => (
@@ -256,7 +267,12 @@ export default async function AccountPage() {
                         href={`/api/descargas/${download.token}`}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[hsl(var(--border))] px-3 py-1.5 text-sm font-medium transition hover:bg-[hsl(var(--muted))]"
                       >
-                        ⬇️ {download.fileName}
+                        {isProtectedUrl(download.fileUrl) ? '🔒' : '⬇️'} {download.fileName}
+                        {isProtectedUrl(download.fileUrl) && download.limit != null && (
+                          <span className="text-xs font-normal text-[hsl(var(--muted-foreground))]">
+                            {download.used} de {download.limit} descargas
+                          </span>
+                        )}
                       </a>
                     ))}
                     {readyReports.map((report, index) => {

@@ -5,6 +5,7 @@ import { db } from '@/lib/db';
 import { digitalAssets, productVariants, products } from '@/lib/db/schema';
 import { listCategories } from '@/lib/queries';
 import { config } from '@/lib/config';
+import { isProtectedUrl } from '@/lib/protected-files';
 import { ProductForm, type ProductFormValues } from '@/components/admin/product-form';
 
 export const dynamic = 'force-dynamic';
@@ -57,6 +58,7 @@ export default async function EditarProductoPage({
     fileUrl: asset?.fileUrl ?? null,
     fileName: asset?.fileName ?? null,
     downloadLimit: asset?.downloadLimit ?? null,
+    protectFile: isProtectedUrl(asset?.fileUrl),
     // Sin control de inventario = campo vacío ("siempre disponible").
     stock: variant?.trackInventory ? variant.stock : null,
     salePrice: variant?.salePriceAmount ?? '',

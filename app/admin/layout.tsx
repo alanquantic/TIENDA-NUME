@@ -29,6 +29,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
               <Link href={adminHref('/reportes')} className="hover:opacity-70">
                 Reportes
               </Link>
+              <Link href={adminHref('/descargas')} className="hover:opacity-70">
+                Descargas
+              </Link>
               <Link href={adminHref('/correos')} className="hover:opacity-70">
                 Correos
               </Link>

@@ -7,6 +7,7 @@ import { isReportSlug } from '@/lib/report-catalog';
 import { useAdminHref } from '@/components/admin/admin-path';
 import { MediaLibraryModal } from '@/components/admin/media-library-modal';
 import { FileUploadField } from '@/components/admin/file-upload-field';
+import { DEFAULT_DOWNLOAD_LIMIT } from '@/lib/protected-files';
 import { effectivePrice } from '@/lib/sale-price';
 import {
   VariationsEditor,
@@ -32,6 +33,7 @@ export type ProductFormValues = {
   fileUrl?: string | null;
   fileName?: string | null;
   downloadLimit?: number | null;
+  protectFile?: boolean;
   stock?: number | null;
   salePrice?: string | null;
   /** ISO 8601 (UTC). */
@@ -109,6 +111,7 @@ export function ProductForm({
   );
   const [fileUrl, setFileUrl] = useState(initialValues?.fileUrl ?? '');
   const [fileName, setFileName] = useState(initialValues?.fileName ?? '');
+  const [protectFile, setProtectFile] = useState(initialValues?.protectFile ?? false);
   const [downloadLimit, setDownloadLimit] = useState(
     initialValues?.downloadLimit ? String(initialValues.downloadLimit) : '',
   );
@@ -224,6 +227,7 @@ export function ProductForm({
       fileUrl: type === 'digital' ? fileUrl || null : null,
       fileName: type === 'digital' ? fileName || null : null,
       downloadLimit: downloadLimit ? Number(downloadLimit) : null,
+      protectFile: type === 'digital' && !!fileUrl && protectFile,
       // Vacío = sin control de inventario (siempre disponible).
       stock:
         !variationsEnabled && type === 'physical' && stock.trim() !== '' ? Number(stock) : null,
@@ -572,6 +576,25 @@ export function ProductForm({
                 />
               </div>
             </div>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={protectFile}
+                onChange={(e) => {
+                  setProtectFile(e.target.checked);
+                  if (e.target.checked && !downloadLimit) setDownloadLimit(String(DEFAULT_DOWNLOAD_LIMIT));
+                }}
+                className="mt-1"
+              />
+              <span>
+                <span className="font-medium">🔒 Proteger el PDF con contraseña</span>
+                <span className="block text-xs text-[hsl(var(--muted-foreground))]">
+                  Cada comprador recibe su copia y solo abre con el correo de su compra. El
+                  original queda privado, sin enlace público. Si subes una versión corregida,
+                  quienes ya compraron descargan la nueva.
+                </span>
+              </span>
+            </label>
           </div>
         ) : variationsEnabled ? null : (
           <div>

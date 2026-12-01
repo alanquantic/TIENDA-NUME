@@ -1,5 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -252,4 +255,87 @@ export async function deleteMedia(kind: MediaKind, key: string): Promise<void> {
     throw new Error(`El archivo no pertenece a la carpeta gestionada por la tienda ("${folder}").`);
   }
   await r2Client(config).send(new DeleteObjectCommand({ Bucket: config.bucket, Key: key }));
+}
+
+// ── Archivos protegidos ──────────────────────────────────────────
+// Viven fuera de images/ y files/ (no salen en la biblioteca de medios), con
+// nombres imposibles de adivinar y sin caché pública. Nunca se entrega su URL:
+// el original solo lo lee el servidor y las copias salen con enlaces firmados.
+
+const PRIVATE_CACHE = 'private, no-store';
+
+function privateFolder(folder: 'protegidos' | 'entregas', config: R2Config) {
+  return `${config.prefix ? `${config.prefix}/` : ''}${folder}`;
+}
+
+/** Llave de un archivo subido desde el admin (files/), o null si la URL no es de la tienda. */
+export function fileKeyFromUrl(url: string, config = getR2Config()): string | null {
+  const base = `${config.publicUrl}/`;
+  if (!url.startsWith(base)) return null;
+  const key = url.slice(base.length).split('/').map(decodeURIComponent).join('/');
+  return key.startsWith(`${mediaFolder('file', config)}/`) && !key.includes('..') ? key : null;
+}
+
+export function isProtectedOriginal(key: string, config = getR2Config()): boolean {
+  return key.startsWith(`${privateFolder('protegidos', config)}/`) && !key.includes('..');
+}
+
+export function newProtectedKey(config = getR2Config()): string {
+  return `${privateFolder('protegidos', config)}/${randomUUID()}.pdf`;
+}
+
+export function deliveryKey(id: string, config = getR2Config()): string {
+  return `${privateFolder('entregas', config)}/${id}.pdf`;
+}
+
+export async function getObjectBytes(key: string): Promise<Uint8Array> {
+  const config = getR2Config();
+  const object = await r2Client(config).send(new GetObjectCommand({ Bucket: config.bucket, Key: key }));
+  if (!object.Body) throw new Error('El archivo no tiene contenido.');
+  return object.Body.transformToByteArray();
+}
+
+export async function objectExists(key: string): Promise<boolean> {
+  const config = getR2Config();
+  try {
+    await r2Client(config).send(new HeadObjectCommand({ Bucket: config.bucket, Key: key }));
+    return true;
+  } catch (error) {
+    const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    if (status === 404) return false;
+    throw error;
+  }
+}
+
+export async function putPrivatePdf(key: string, body: Uint8Array): Promise<void> {
+  const config = getR2Config();
+  await r2Client(config).send(
+    new PutObjectCommand({
+      Bucket: config.bucket,
+      Key: key,
+      Body: body,
+      ContentType: 'application/pdf',
+      CacheControl: PRIVATE_CACHE,
+    }),
+  );
+}
+
+export async function deleteObject(key: string): Promise<void> {
+  const config = getR2Config();
+  await r2Client(config).send(new DeleteObjectCommand({ Bucket: config.bucket, Key: key }));
+}
+
+/** Enlace temporal (10 min) para bajar una copia ya protegida. */
+export async function signedDownloadUrl(key: string, contentDisposition: string): Promise<string> {
+  const config = getR2Config();
+  return getSignedUrl(
+    r2Client(config),
+    new GetObjectCommand({
+      Bucket: config.bucket,
+      Key: key,
+      ResponseContentType: 'application/pdf',
+      ResponseContentDisposition: contentDisposition,
+    }),
+    { expiresIn: 600 },
+  );
 }

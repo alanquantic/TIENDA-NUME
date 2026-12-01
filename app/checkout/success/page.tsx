@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
+import { isProtectedUrl, pdfPasswordFor } from '@/lib/protected-files';
 import {
   digitalAssets,
   downloadGrants,
@@ -51,6 +52,7 @@ export default async function SuccessPage() {
         .select({
           token: downloadGrants.token,
           fileName: digitalAssets.fileName,
+          fileUrl: digitalAssets.fileUrl,
         })
         .from(downloadGrants)
         .innerJoin(digitalAssets, eq(downloadGrants.digitalAssetId, digitalAssets.id))
@@ -402,6 +404,12 @@ export default async function SuccessPage() {
           <p className="mb-3 text-sm text-[hsl(var(--muted-foreground))]">
             👇 Da clic en un botón para descargar tu archivo.
           </p>
+          {order && downloads.some((download) => isProtectedUrl(download.fileUrl)) && (
+            <p className="mb-3 rounded-lg border border-[hsl(var(--primary)/0.2)] bg-[hsl(var(--primary-soft))] px-4 py-3 text-base">
+              🔒 Tu contraseña para abrir el archivo es tu correo, en minúsculas:{' '}
+              <strong className="break-all">{pdfPasswordFor(order.customerEmail)}</strong>
+            </p>
+          )}
           <ul className="space-y-2">
             {downloads.map((download) => (
               <li key={download.token}>

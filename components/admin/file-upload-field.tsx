@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { MediaLibraryModal } from '@/components/admin/media-library-modal';
+import { isProtectedUrl } from '@/lib/protected-files';
 
 function formatBytes(bytes: number | null | undefined) {
   if (!bytes) return '';
@@ -30,14 +31,23 @@ export function FileUploadField({
         {value.url ? (
           <div className="flex flex-wrap items-center gap-3">
             <div className="min-w-[200px] flex-1">
-              <a
-                href={value.url}
-                target="_blank"
-                rel="noreferrer"
-                className="break-all text-sm font-medium underline"
-              >
-                {value.name ?? value.url}
-              </a>
+              {isProtectedUrl(value.url) ? (
+                <p className="text-sm font-medium">
+                  🔒 {value.name ?? 'Archivo protegido'}
+                  <span className="block text-xs font-normal text-[hsl(var(--muted-foreground))]">
+                    Privado: no tiene enlace público.
+                  </span>
+                </p>
+              ) : (
+                <a
+                  href={value.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="break-all text-sm font-medium underline"
+                >
+                  {value.name ?? value.url}
+                </a>
+              )}
               {value.bytes != null && (
                 <p className="text-xs text-[hsl(var(--muted-foreground))]">
                   {formatBytes(value.bytes)}

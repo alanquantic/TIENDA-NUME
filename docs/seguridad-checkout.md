@@ -31,7 +31,7 @@ a Google Analytics.
 | H5 | Webhooks aceptan avisos sin firma si falta el secreto; `mode` lo elige quien llama | Media | ✅ Corregido |
 | H6 | `CRON_SECRET` opcional: sin él, el cron es público | Media | ✅ Código · ⚠️ falta variable |
 | H7 | `SIMULATE_PAYMENTS` no está bloqueado en producción | Media | ✅ Corregido |
-| H8 | Descargas: redirige a la URL real del archivo; límite no atómico; sin caducidad | Media | 🟡 Parcial |
+| H8 | Descargas: redirige a la URL real del archivo; límite no atómico; sin caducidad | Media | 🟡 Parcial (resuelto en archivos protegidos: original privado, copia con contraseña y enlace firmado de 10 min) |
 | H9 | Login sin rate limit propio; la API de nume ve todo desde la IP de Vercel | Media | ⏳ Pendiente |
 | H10 | Login/logout aceptan peticiones de otros sitios (CSRF de login) | Baja | ✅ Corregido |
 | H11 | `resolveBaseUrl` usa `Origin`/`Host` si `NEXT_PUBLIC_APP_URL` falta o es localhost | Baja | ✅ Variable presente en Vercel |

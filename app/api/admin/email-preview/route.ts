@@ -48,7 +48,9 @@ const sample: OrderEmailData = {
     postalCode: '06600',
     country: 'MX',
   },
-  downloads: [{ name: 'agenda-2026.pdf', url: `${config.appUrl}/api/descargas/ejemplo` }],
+  downloads: [
+    { name: 'Agenda Numerológica 2027', url: `${config.appUrl}/api/descargas/ejemplo`, password: 'ana@ejemplo.com', limit: 5 },
+  ],
   reports: [
     { name: 'Reporte: Numerología de Pareja', url: 'https://generador.up.railway.app/files/abc123/reporte-pareja.pdf' },
     { name: 'Reporte: ¿Quién soy?', url: 'https://generador.up.railway.app/files/def456/reporte-quien-soy.pdf' },

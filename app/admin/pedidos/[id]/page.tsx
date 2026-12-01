@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { asc, desc, eq } from 'drizzle-orm';
+import { ExtraDownloadButton } from '@/components/admin/extra-download-button';
 import { adminHref } from '@/lib/admin-path';
 import { db } from '@/lib/db';
 import {
@@ -8,6 +9,7 @@ import {
   downloadGrants,
   emailMessages,
   generatedReports,
+  orderItems,
   orders,
 } from '@/lib/db/schema';
 import {
@@ -19,6 +21,7 @@ import {
 import { itemsForOrders } from '@/lib/admin/order-items';
 import { ITEM_KIND_LABEL, isTestOrder } from '@/lib/admin/order-kinds';
 import { formatDecimal } from '@/lib/money';
+import { downloadEvents, isProtectedUrl, pdfPasswordFor } from '@/lib/protected-files';
 import { REGIMEN_FISCAL, USO_CFDI } from '@/lib/sat-catalog';
 
 export const dynamic = 'force-dynamic';
@@ -98,9 +101,18 @@ export default async function OrderDetail({ params }: { params: { id: string } }
   const tokenCost = withUsage.reduce((sum, r) => sum + (r.usage?.tokenCostUsd ?? 0), 0);
   const productionCost = withUsage.reduce((sum, r) => sum + (r.usage?.productionCostUsd ?? 0), 0);
   const downloads = await db
-    .select({ token: downloadGrants.token, fileName: digitalAssets.fileName, used: downloadGrants.downloadsUsed })
+    .select({
+      id: downloadGrants.id,
+      token: downloadGrants.token,
+      fileName: digitalAssets.fileName,
+      fileUrl: digitalAssets.fileUrl,
+      used: downloadGrants.downloadsUsed,
+      limit: downloadGrants.downloadLimit,
+      itemMetadata: orderItems.metadata,
+    })
     .from(downloadGrants)
     .innerJoin(digitalAssets, eq(downloadGrants.digitalAssetId, digitalAssets.id))
+    .innerJoin(orderItems, eq(downloadGrants.orderItemId, orderItems.id))
     .where(eq(downloadGrants.orderId, order.id));
 
   const addr = (order.shippingAddress ?? null) as Address | null;
@@ -276,9 +288,34 @@ export default async function OrderDetail({ params }: { params: { id: string } }
           <Card title="Descargas">
             <ul className="space-y-1 text-sm">
               {downloads.map((d) => (
-                <li key={d.token} className="flex justify-between">
-                  <span>{d.fileName}</span>
-                  <span className="text-[hsl(var(--muted-foreground))]">{d.used} descargas</span>
+                <li key={d.token} className="py-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <span>
+                      {isProtectedUrl(d.fileUrl) ? '🔒 ' : ''}
+                      {d.fileName}
+                    </span>
+                    <span className="flex items-center gap-2 whitespace-nowrap text-[hsl(var(--muted-foreground))]">
+                      {d.limit != null ? `${d.used} de ${d.limit} descargas` : `${d.used} descargas`}
+                      {isProtectedUrl(d.fileUrl) && (
+                        <ExtraDownloadButton grantId={d.id} label={pdfPasswordFor(order.customerEmail)} />
+                      )}
+                    </span>
+                  </div>
+                  {isProtectedUrl(d.fileUrl) && (
+                    <>
+                      <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
+                        Se abre con:{' '}
+                        <strong className="select-all break-all">{pdfPasswordFor(order.customerEmail)}</strong>
+                      </p>
+                      <ul className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
+                        {downloadEvents(d.itemMetadata, d.id).map((event) => (
+                          <li key={event.at}>
+                            {fmtShort.format(new Date(event.at))} · {[event.country, event.device].filter(Boolean).join(' · ')}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>

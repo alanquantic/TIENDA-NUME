@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
 import { and, eq, ne } from 'drizzle-orm';
 import { db } from '@/lib/db';
-import { digitalAssets, products } from '@/lib/db/schema';
+import { products } from '@/lib/db/schema';
+import { prepareDigitalAsset, saveDigitalAsset, type PreparedAsset } from '@/lib/admin-digital-asset';
+import { ProtectedFileError } from '@/lib/protected-downloads';
 import { adminProductSchema } from '@/lib/validation';
 import { saveProductVariants, VariantSaveError } from '@/lib/admin-product-variants';
 import { isReportSlug } from '@/lib/report-catalog';
 
 export const runtime = 'nodejs';
+export const maxDuration = 60;
 
 export async function PATCH(
   req: Request,
@@ -69,6 +72,16 @@ export async function PATCH(
     );
   }
 
+  let asset: PreparedAsset;
+  try {
+    asset = await prepareDigitalAsset(d);
+  } catch (error) {
+    if (error instanceof ProtectedFileError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    throw error;
+  }
+
   await db
     .update(products)
     .set({
@@ -100,36 +113,8 @@ export async function PATCH(
     throw error;
   }
 
-  // Digital asset: upsert simple sobre el primero; si el digital queda sin archivo,
-  // eliminamos el asset para permitir guardar el producto sin PDF adjunto.
-  if (d.type === 'digital' && d.fileUrl && d.fileName) {
-    const [asset] = await db
-      .select()
-      .from(digitalAssets)
-      .where(eq(digitalAssets.productId, existing.id))
-      .limit(1);
-
-    if (asset) {
-      await db
-        .update(digitalAssets)
-        .set({
-          fileUrl: d.fileUrl,
-          fileName: d.fileName,
-          downloadLimit: d.downloadLimit ?? null,
-        })
-        .where(eq(digitalAssets.id, asset.id));
-    } else {
-      await db.insert(digitalAssets).values({
-        productId: existing.id,
-        fileUrl: d.fileUrl,
-        fileName: d.fileName,
-        contentType: 'application/octet-stream',
-        downloadLimit: d.downloadLimit ?? null,
-      });
-    }
-  } else {
-    await db.delete(digitalAssets).where(eq(digitalAssets.productId, existing.id));
-  }
+  // Sin archivo se elimina el asset (permite guardar un digital sin PDF adjunto).
+  await saveDigitalAsset(existing.id, asset);
 
   return NextResponse.json({ id: existing.id, slug: d.slug });
 }

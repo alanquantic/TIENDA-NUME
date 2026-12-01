@@ -16,6 +16,15 @@ const nextConfig = {
   distDir: process.env.NODE_ENV === 'development' ? '.next-dev' : '.next',
   reactStrictMode: true,
   poweredByHeader: false,
+  experimental: {
+    // qpdf (WebAssembly) protege los PDF: se carga tal cual desde node_modules.
+    serverComponentsExternalPackages: ['@neslinesli93/qpdf-wasm'],
+    outputFileTracingIncludes: {
+      '/api/descargas/[token]': ['./node_modules/@neslinesli93/qpdf-wasm/dist/**'],
+      '/api/admin/productos': ['./node_modules/@neslinesli93/qpdf-wasm/dist/**'],
+      '/api/admin/productos/[id]': ['./node_modules/@neslinesli93/qpdf-wasm/dist/**'],
+    },
+  },
   images: {
     remotePatterns: [{ protocol: 'https', hostname: '**' }],
   },
