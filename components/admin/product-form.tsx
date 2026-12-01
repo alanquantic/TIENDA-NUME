@@ -589,7 +589,8 @@ export function ProductForm({
               <span>
                 <span className="font-medium">🔒 Proteger el PDF con contraseña</span>
                 <span className="block text-xs text-[hsl(var(--muted-foreground))]">
-                  Cada comprador recibe su copia y solo abre con el correo de su compra. El
+                  Cada comprador recibe su copia, marcada con su correo y pedido en cada página, y
+                  solo abre con el correo de su compra. El
                   original queda privado, sin enlace público. Si subes una versión corregida,
                   quienes ya compraron descargan la nueva.
                 </span>

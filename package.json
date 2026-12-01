@@ -31,6 +31,7 @@
         "csv-parse": "^7.0.1",
         "drizzle-orm": "^0.45.2",
         "next": "14.2.35",
+        "pdf-lib": "1.17.1",
         "postgres": "^3.4.9",
         "qrcode": "^1.5.4",
         "react": "18.3.1",

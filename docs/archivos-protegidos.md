@@ -10,6 +10,7 @@ PDF que se vende con contraseña (la primera: Agenda Numerológica 2027 Digital 
 ## Qué recibe el comprador
 - El correo de compra trae el enlace y la contraseña (su correo, en minúsculas).
 - El enlace abre una página; solo el botón (POST) descarga y cuenta. Abrirla, o que la abra un antivirus, no gasta descargas.
+- Cada página lleva al pie "Copia personal de correo · Pedido" (en hojas dobles, en cada mitad).
 - Cada quien baja su copia cifrada (AES-256, qpdf en WebAssembly). Puede leer, imprimir y anotar; no editar ni copiar texto.
 - El enlace al archivo se firma por 10 minutos. Un pedido reembolsado o cancelado ya no descarga.
 
@@ -22,4 +23,4 @@ PDF que se vende con contraseña (la primera: Agenda Numerológica 2027 Digital 
 - El bucket de R2 tiene dominio público: los originales tienen nombre imposible de adivinar y su URL nunca se entrega.
 
 ## Código
-`lib/protected-files.ts` (reglas), `lib/pdf-encrypt.ts`, `lib/protected-downloads.ts`, `lib/admin-digital-asset.ts`, `lib/download-page.ts`, `app/api/descargas/[token]`, `app/admin/descargas`. Pruebas: `tests/protected-files.test.ts`, `tests/pdf-encrypt.test.ts`.
+`lib/protected-files.ts` (reglas), `lib/pdf-encrypt.ts`, `lib/pdf-stamp.ts`, `lib/protected-downloads.ts`, `lib/admin-digital-asset.ts`, `lib/download-page.ts`, `app/api/descargas/[token]`, `app/admin/descargas`. Pruebas: `tests/protected-files.test.ts`, `tests/pdf-encrypt.test.ts`.

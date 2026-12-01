@@ -3,6 +3,7 @@ import { and, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { db } from './db';
 import { digitalAssets, downloadGrants, orderItems, orders, products } from './db/schema';
 import { encryptPdf, PdfEncryptError } from './pdf-encrypt';
+import { stampPdf, stampText } from './pdf-stamp';
 import {
   attachmentHeader,
   isProtectedUrl,
@@ -29,6 +30,15 @@ import {
 
 export class ProtectedFileError extends Error {}
 
+// Cambiarla rehace todas las copias ya entregadas en su siguiente descarga.
+const COPY_VERSION = 'marca-1';
+
+/** Copia personal: marca de correo y pedido en cada página y contraseña. */
+async function personalCopy(pdf: Uint8Array, email: string, orderNumber: string): Promise<Uint8Array> {
+  const password = pdfPasswordFor(email);
+  return encryptPdf(await stampPdf(pdf, stampText(password, orderNumber)), password);
+}
+
 /**
  * Convierte el PDF recién subido desde el admin en un original privado y
  * devuelve su `protegido://…`. Se prueba a cifrarlo antes de guardarlo: si el
@@ -40,10 +50,13 @@ export async function protectUploadedPdf(fileUrl: string): Promise<{ url: string
 
   const pdf = await getObjectBytes(uploadedKey);
   try {
+    // Primero sin marca: da el motivo exacto (no es PDF, ya tiene contraseña…).
     await encryptPdf(pdf, 'prueba@numerologia-cotidiana.com');
+    await personalCopy(pdf, 'prueba@numerologia-cotidiana.com', 'PRUEBA');
   } catch (error) {
     if (error instanceof PdfEncryptError) throw new ProtectedFileError(error.message);
-    throw error;
+    console.error('[archivos] no se pudo preparar el PDF protegido', error);
+    throw new ProtectedFileError('No se pudo preparar el PDF. Guárdalo de nuevo desde tu programa de diseño e inténtalo otra vez.');
   }
 
   const key = newProtectedKey();
@@ -168,18 +181,20 @@ export async function recordDownload(grant: Pick<Grant, 'id' | 'orderItemId'>, e
 
 /**
  * Enlace temporal a la copia del comprador. La copia se crea una vez por
- * permiso, correo y versión del archivo: si se sube una agenda corregida o se
+ * permiso, correo y versión del archivo: si se sube un PDF corregido o se
  * corrige el correo del pedido, la siguiente descarga ya trae la nueva.
  */
 export async function protectedDownloadUrl(grant: Grant): Promise<string> {
   if (!isValidProtectedUrl(grant.fileUrl)) throw new ProtectedFileError('Archivo protegido inválido.');
   const originalKey = protectedKey(grant.fileUrl)!;
   const password = pdfPasswordFor(grant.customerEmail);
-  const id = createHash('sha256').update(`${grant.id}|${password}|${originalKey}`).digest('hex');
+  const id = createHash('sha256')
+    .update(`${COPY_VERSION}|${grant.id}|${password}|${originalKey}`)
+    .digest('hex');
   const key = deliveryKey(id);
 
   if (!(await objectExists(key))) {
-    await putPrivatePdf(key, await encryptPdf(await getObjectBytes(originalKey), password));
+    await putPrivatePdf(key, await personalCopy(await getObjectBytes(originalKey), password, grant.orderNumber));
   }
   return signedDownloadUrl(key, attachmentHeader(grant.fileName));
 }
