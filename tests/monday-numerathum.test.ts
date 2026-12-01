@@ -127,11 +127,11 @@ describe('Numerathum board mapping', () => {
 });
 
 describe('independent board jobs', () => {
-  it('keeps the reference and idempotency key of already queued legacy purchases', async () => {
+  it('routes a queued 2025 purchase to 2026 and keeps its legacy reference and idempotency key', async () => {
     const legacyItem = { ...numerathum, productId: LEGACY_NUMERATHUM_PRODUCT_ID };
     let job: MondayJob = {
       kind: 'numerathum', status: 'processing', boardId: NUMERATHUM_BOARD_ID,
-      groupId: NUMERATHUM_GROUP_ID, productId: LEGACY_NUMERATHUM_PRODUCT_ID,
+      groupId: 'group_mkxprje7', productId: LEGACY_NUMERATHUM_PRODUCT_ID,
       attempts: 1, queuedAt: new Date().toISOString(), claimId: 'legacy-claim',
     };
     const client = createMondayClient('test-token', async (_url, init) => {
@@ -141,6 +141,7 @@ describe('independent board jobs', () => {
         return Response.json({ data: { boards: [{ id: NUMERATHUM_BOARD_ID, columns: [] }],
           items_page_by_column_values: { items: [] } } });
       }
+      assert.equal(variables.groupId, 'group_mm9kq4jy');
       assert.equal(JSON.parse(variables.columns).__pedido_web, order().number);
       assert.equal((init?.headers as Record<string, string>)['Idempotency-Key'],
         `tienda-nume:numerathum:${NUMERATHUM_BOARD_ID}:${order().id}`);
@@ -152,6 +153,7 @@ describe('independent board jobs', () => {
     };
     assert.equal(await deliverMondayOrder(order().id, store, client), 'sent');
     assert.equal(job.itemId, 'legacy-item');
+    assert.equal(job.groupId, 'group_mm9kq4jy');
   });
 
   it('delivers multiple plans in one order with distinct references, amounts and retry keys', async () => {
@@ -215,7 +217,11 @@ describe('independent board jobs', () => {
     const both = buildInitialMondayJobs(order(), items());
     assert.equal(both[MONDAY_JOB_KEY]?.boardId, '18434858318');
     assert.equal(both[NUMERATHUM_JOB_KEY]?.boardId, NUMERATHUM_BOARD_ID);
-    assert.equal(both[NUMERATHUM_JOB_KEY]?.groupId, NUMERATHUM_GROUP_ID);
+    assert.equal(both[NUMERATHUM_JOB_KEY]?.groupId, 'group_mm9kq4jy');
+    const staleConfig = buildInitialMondayJobs(order(), [numerathum], {
+      [NUMERATHUM_JOB_KEY]: { groupId: 'group_mkxprje7' },
+    });
+    assert.equal(staleConfig[NUMERATHUM_JOB_KEY]?.groupId, 'group_mm9kq4jy');
     assert.deepEqual(Object.keys(buildInitialMondayJobs(order(), [numerathum])), [NUMERATHUM_JOB_KEY]);
     assert.deepEqual(Object.keys(buildInitialMondayJobs(order(), [agenda])), [MONDAY_JOB_KEY]);
     assert.deepEqual(buildInitialMondayJobs(order(), []), {});

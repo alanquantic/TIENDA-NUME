@@ -168,7 +168,7 @@ opcionales están documentados en `.env.example`.
   crear registros en el tablero real, usar `MONDAY_SYNC_TEST_ORDERS=true`.
 
 Los productos activos de Planes Numerathum crean un registro por plan y pedido
-en el tablero `18379779965`, grupo `group_mkxprje7` («NUMERATHUM 2025»):
+en el tablero `18379779965`, grupo `group_mm9kq4jy` («NUMERATHUM 2026»):
 
 | Plan | Producto | Opción PLAN |
 | --- | --- | --- |
@@ -182,8 +182,10 @@ Cada plan tiene su trabajo y reintentos independientes. `# PEDIDO WEB` contiene
 El producto anterior `44759e92-c983-41f8-8ff4-c9e972d3bebb` deja de activar
 nuevos envíos; sus trabajos pendientes conservan el formato e idempotencia anteriores.
 
-Se conservan `MONDAY_NUMERATHUM_BOARD_ID` y `MONDAY_NUMERATHUM_GROUP_ID` como
-destino compartido. Los productos se configuran con
+`MONDAY_NUMERATHUM_BOARD_ID` y `MONDAY_NUMERATHUM_GROUP_ID` configuran el destino
+compartido. En el tablero `18379779965`, el ID anterior `group_mkxprje7` se
+redirige a NUMERATHUM 2026 al crear registros, también en los reintentos.
+Los productos se configuran con
 `MONDAY_NUMERATHUM_ESPEJO_PRODUCT_ID`, `MONDAY_NUMERATHUM_HORIZONTE_PRODUCT_ID` y
 `MONDAY_NUMERATHUM_ORACULO_PRODUCT_ID`; si no se definen, se usan los IDs de la tabla.
 `MONDAY_NUMERATHUM_PRODUCT_ID` es la variable anterior y ya no se utiliza.
