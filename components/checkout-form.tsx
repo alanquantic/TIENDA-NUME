@@ -985,7 +985,7 @@ export function CheckoutForm({
               <span className="truncate">
                 {i.name} × {i.quantity}
               </span>
-              <span>{formatMoney(toMinor(i.priceAmount) * i.quantity, currency)}</span>
+              <span className="whitespace-nowrap">{formatMoney(toMinor(i.priceAmount) * i.quantity, currency)}</span>
             </li>
           ))}
         </ul>
@@ -1092,7 +1092,7 @@ export function CheckoutForm({
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <div className="text-xs text-[hsl(var(--muted-foreground))]">Total</div>
-            <div className="truncate text-lg font-semibold">{formatMoney(totalMinor, currency)}</div>
+            <div className="text-lg font-semibold">{formatMoney(totalMinor, currency)}</div>
           </div>
           <button
             type="submit"

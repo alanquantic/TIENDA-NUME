@@ -52,7 +52,8 @@ describe('renderOrderNotification', () => {
 
   it('resume el pedido y enlaza al admin', () => {
     const { subject, html } = renderOrderNotification(order);
-    assert.match(subject, /^Nuevo pedido NUME-1042 · .*299\.00.* · Ana García$/);
+    assert.equal(subject, 'Nuevo pedido NUME-1042 · $299.00 MXN · Ana García');
+    assert.ok(html.includes('$299.00 MXN'));
     assert.ok(html.includes('https://tienda.test/admin/pedidos/123'));
     assert.ok(html.includes('Mercado Pago'));
     assert.ok(html.includes('1 descarga generada'));

@@ -30,7 +30,7 @@ export function SalesTrend({ points, currency }: { points: TrendPoint[]; currenc
       <div className="mt-5 rounded-lg bg-muted p-3 text-sm text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
         {chosen ? <>
           <p className="font-semibold capitalize text-foreground">{label(chosen.day)}</p>
-          <p className="mt-1">Ventas: <strong className="text-foreground">{formatMoney(chosen.revenue, currency)} {currency}</strong></p>
+          <p className="mt-1">Ventas: <strong className="text-foreground">{formatMoney(chosen.revenue, currency)}</strong></p>
           <p>Pedidos pagados: <strong className="text-foreground">{chosen.orders.toLocaleString('es-MX')}</strong></p>
         </> : 'Sin datos'}
       </div>
@@ -39,7 +39,7 @@ export function SalesTrend({ points, currency }: { points: TrendPoint[]; currenc
         <div className="min-w-0 flex-1 overflow-x-auto pb-2">
           <div className="flex h-52 items-end gap-1 border-b border-border bg-[linear-gradient(to_top,transparent_49.5%,hsl(var(--border))_50%,transparent_50.5%)]" style={{ minWidth: chart.points.length * 28 }}>
             {chart.points.map((point, index) => <button type="button" key={point.day}
-              aria-label={`${label(point.day)}: ventas ${formatMoney(point.revenue, currency)} ${currency}, ${point.orders} pedidos pagados`}
+              aria-label={`${label(point.day)}: ventas ${formatMoney(point.revenue, currency)}, ${point.orders} pedidos pagados`}
               aria-pressed={activeIndex === index}
               onFocus={() => setSelected(index)} onPointerEnter={() => setSelected(index)}
               onPointerDown={() => setSelected(index)} onClick={() => setSelected(index)}
