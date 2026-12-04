@@ -21,16 +21,17 @@ export function fromMinor(minor: number): number {
   return minor / 100;
 }
 
-/** Formatea para mostrar: 1999, "USD" → "$19.99" (según locale es-MX). */
+/** Formatea para mostrar: 1999, "MXN" → "$19.99 MXN" (según locale es-MX). */
 export function formatMoney(
   amountMinor: number,
   currency = 'USD',
   locale = 'es-MX',
 ): string {
-  return new Intl.NumberFormat(locale, {
+  const formatted = new Intl.NumberFormat(locale, {
     style: 'currency',
     currency,
   }).format(amountMinor / 100);
+  return currency.toUpperCase() === 'MXN' ? `${formatted} MXN` : formatted;
 }
 
 /** Formatea un valor decimal de BD ("19.99") para mostrar. */
