@@ -5,6 +5,7 @@ import { ExtraDownloadButton } from '@/components/admin/extra-download-button';
 import { adminHref } from '@/lib/admin-path';
 import { db } from '@/lib/db';
 import {
+  adminAuditLog,
   digitalAssets,
   downloadGrants,
   emailMessages,
@@ -23,6 +24,9 @@ import { ITEM_KIND_LABEL, isTestOrder } from '@/lib/admin/order-kinds';
 import { formatDecimal } from '@/lib/money';
 import { downloadEvents, isProtectedUrl, pdfPasswordFor } from '@/lib/protected-files';
 import { REGIMEN_FISCAL, USO_CFDI } from '@/lib/sat-catalog';
+import { orderOriginOf } from '@/lib/external-purchase';
+import { OFFICE_PAYMENT_LABEL, type OfficePaymentMethod } from '@/lib/office/order-input';
+import { OFFICE_SYSTEM_LABEL, isOfficeSystem } from '@/lib/office/systems';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,7 +87,7 @@ export default async function OrderDetail({ params }: { params: { id: string } }
   const [order] = await db.select().from(orders).where(eq(orders.id, params.id)).limit(1);
   if (!order) notFound();
 
-  const [itemsByOrder, reports, emails] = await Promise.all([
+  const [itemsByOrder, reports, emails, audit] = await Promise.all([
     itemsForOrders([order.id]),
     db
       .select()
@@ -95,7 +99,15 @@ export default async function OrderDetail({ params }: { params: { id: string } }
       .from(emailMessages)
       .where(eq(emailMessages.orderId, order.id))
       .orderBy(desc(emailMessages.sentAt)),
+    db
+      .select()
+      .from(adminAuditLog)
+      .where(eq(adminAuditLog.orderId, order.id))
+      .orderBy(asc(adminAuditLog.createdAt)),
   ]);
+  const office = orderOriginOf(order.metadata);
+  const officePayment = (order.metadata as { officePayment?: { method?: OfficePaymentMethod; reference?: string | null } })
+    .officePayment;
   const items = itemsByOrder.get(order.id) ?? [];
   const withUsage = reports.filter((r) => r.usage);
   const tokenCost = withUsage.reduce((sum, r) => sum + (r.usage?.tokenCostUsd ?? 0), 0);
@@ -155,6 +167,37 @@ export default async function OrderDetail({ params }: { params: { id: string } }
           <Row k="Payment Intent" v={order.externalPaymentIntentId ?? '—'} />
           <Row k="Cupón" v={order.discountCode ?? '—'} />
         </Card>
+
+        {office.origin === 'office' && (
+          <Card title="Venta de oficina" wide>
+            <Row k="Registró" v={office.createdBy ? (office.createdBy.name ? `${office.createdBy.name} · ${office.createdBy.email}` : office.createdBy.email) : '—'} />
+            <Row k="Forma de pago" v={officePayment?.method ? OFFICE_PAYMENT_LABEL[officePayment.method] : '—'} />
+            <Row k="Referencia" v={officePayment?.reference ?? '—'} />
+            {order.note && <Row k="Nota" v={order.note} />}
+            {audit.length > 0 && (
+              <ul className="mt-3 space-y-1 text-sm">
+                {audit.map((entry) => {
+                  const detail = (entry.detail ?? {}) as { httpStatus?: number | null; error?: string | null };
+                  return (
+                    <li key={entry.id} className="flex flex-wrap justify-between gap-2">
+                      <span>
+                        {entry.action === 'office_order.hook'
+                          ? `Aviso a ${entry.system && isOfficeSystem(entry.system) ? OFFICE_SYSTEM_LABEL[entry.system] : 'sistema'}`
+                          : 'Venta registrada'}
+                        <span className="text-[hsl(var(--muted-foreground))]"> · {entry.actorEmail}</span>
+                      </span>
+                      <span className={entry.status === 'ok' ? 'text-green-600' : entry.status === 'error' ? 'text-red-600' : 'text-amber-600'}>
+                        {entry.status === 'ok' ? 'OK' : entry.status === 'error' ? 'Error' : 'Sin conectar'}
+                        {detail.httpStatus ? ` · HTTP ${detail.httpStatus}` : ''}
+                        {entry.status !== 'ok' && detail.error ? ` · ${detail.error}` : ''}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+        )}
 
         {order.requiresShipping && (
           <Card title="Envío">

@@ -24,6 +24,9 @@ import {
   type ExternalHookKind,
   type ItemLike,
 } from './external-hooks';
+import { orderOriginOf } from './external-purchase';
+import { logAdminAction } from './office/audit';
+import { officeSystemFor } from './office/systems';
 import {
   categories,
   digitalAssets,
@@ -367,13 +370,35 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
     byGroup.set(group, list);
   }
 
+  const { origin, createdBy } = orderOriginOf(order.metadata);
   for (const [kind, triggerItems] of byGroup) {
-    await notifyExternalPurchase({
+    const result = await notifyExternalPurchase({
       kind,
       order,
       items: allItems,
       triggerItems,
     });
+    // Ventas de oficina: lo que respondió cada sistema queda en la bitácora.
+    if (origin === 'office' && createdBy) {
+      await logAdminAction({
+        actor: createdBy,
+        action: 'office_order.hook',
+        status: result.skipped ? (result.skipped === 'not_configured' ? 'not_configured' : 'error')
+          : result.delivery?.ok ? 'ok' : 'error',
+        system: officeSystemFor(kind),
+        customerEmail: order.customerEmail,
+        orderId: order.id,
+        detail: {
+          kind,
+          route: result.route,
+          url: result.delivery?.url ?? null,
+          httpStatus: result.delivery?.httpStatus ?? null,
+          response: result.delivery?.body ?? null,
+          error: result.delivery?.error ?? result.skipped,
+          items: result.payload.triggeredBy.map((i) => ({ id: i.id, name: i.name, access: i.access })),
+        },
+      });
+    }
   }
 }
 
