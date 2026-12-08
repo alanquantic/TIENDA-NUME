@@ -4,13 +4,9 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { track } from '@/lib/analytics';
 import { useCart } from '@/lib/cart-store';
-import { toMinor } from '@/lib/money';
+import { formatDecimal, formatMoney, toMinor } from '@/lib/money';
 import { planSymbol, type PlanPeriod } from '@/lib/numerathum-plans';
 import type { NumerathumPlan } from '@/lib/queries';
-
-const money = (amount: string | number, currency = 'MXN') => new Intl.NumberFormat('es-MX', {
-  style: 'currency', currency, maximumFractionDigits: 0,
-}).format(Number(amount));
 
 const PERIOD_MONTHS: Record<PlanPeriod, string> = { monthly: '1 mes', annual: '12 meses' };
 
@@ -82,7 +78,7 @@ export function NumerathumPlans({ plans }: { plans: NumerathumPlan[] }) {
             // Si el plan no tiene la vigencia elegida, se muestra la que sí tiene.
             const chosen: PlanPeriod = plan.options[period] ? period : monthly ? 'monthly' : 'annual';
             const option = plan.options[chosen]!;
-            const saving = monthly && annual ? (toMinor(monthly.priceAmount) * 12 - toMinor(annual.priceAmount)) / 100 : null;
+            const savingMinor = monthly && annual ? toMinor(monthly.priceAmount) * 12 - toMinor(annual.priceAmount) : null;
             const featured = plan.id === highlighted;
             return (
               <article key={plan.id} id={plan.slug} className={`relative flex scroll-mt-24 flex-col rounded-3xl border bg-card p-7 sm:p-8 ${featured ? 'border-primary shadow-xl shadow-primary/10' : 'border-border'}`}>
@@ -93,16 +89,15 @@ export function NumerathumPlans({ plans }: { plans: NumerathumPlan[] }) {
                 <h2 className="mt-6 text-2xl font-semibold">{plan.name.replace(/^Numerathum\s+/, '')}</h2>
                 <div className="mt-6" aria-live="polite" aria-atomic="true">
                   <p>
-                    <span className="text-4xl font-semibold tracking-tight">{money(option.priceAmount, plan.currency)}</span>
-                    <span className="ml-2 text-sm text-muted-foreground">{plan.currency}</span>
-                    {option.regularPriceAmount && <span className="ml-2 text-sm text-muted-foreground line-through">{money(option.regularPriceAmount, plan.currency)}</span>}
+                    <span className="text-3xl font-semibold tracking-tight sm:text-4xl">{formatDecimal(option.priceAmount, plan.currency)}</span>
+                    {option.regularPriceAmount && <span className="ml-2 text-sm text-muted-foreground line-through">{formatDecimal(option.regularPriceAmount, plan.currency)}</span>}
                   </p>
                   <p className="mt-2 text-sm text-muted-foreground">Pago único por {PERIOD_MONTHS[chosen]}</p>
                   <div className="mt-4 min-h-14 text-sm">
-                    {saving && saving > 0 && chosen === 'annual' ? (
-                      <><p className="font-semibold text-primary">Ahorras {money(saving, plan.currency)} al año</p><p className="mt-1 text-muted-foreground">Frente a 12 compras mensuales.</p></>
+                    {savingMinor !== null && savingMinor > 0 && chosen === 'annual' ? (
+                      <><p className="font-semibold text-primary">Ahorras {formatMoney(savingMinor, plan.currency)} al año</p><p className="mt-1 text-muted-foreground">Frente a 12 compras mensuales.</p></>
                     ) : annual && chosen === 'monthly' ? (
-                      <p className="text-muted-foreground">También disponible por {money(annual.priceAmount, plan.currency)} al año.</p>
+                      <p className="text-muted-foreground">También disponible por {formatDecimal(annual.priceAmount, plan.currency)} al año.</p>
                     ) : (
                       <p className="text-muted-foreground">Una vigencia de {PERIOD_MONTHS[chosen]} en una sola compra.</p>
                     )}
@@ -128,7 +123,7 @@ export function NumerathumPlans({ plans }: { plans: NumerathumPlan[] }) {
       <div className="mt-12 grid gap-6 rounded-3xl bg-muted p-7 sm:grid-cols-2 sm:p-9">
         <div><h2 className="text-lg font-semibold">¿Cómo funciona el pago?</h2><p className="mt-2 text-sm leading-relaxed text-muted-foreground">Pagas una sola vez por el periodo elegido. Para continuar al finalizar tu vigencia, vuelves a comprar tu plan.</p></div>
         {annualOnly.map((plan) => (
-          <div key={plan.id}><h2 className="text-lg font-semibold">¿{plan.name.replace(/^Numerathum\s+/, '')} tiene opción mensual?</h2><p className="mt-2 text-sm leading-relaxed text-muted-foreground">{plan.name.replace(/^Numerathum\s+/, '')} está disponible exclusivamente con vigencia anual, por {money(plan.options.annual!.priceAmount, plan.currency)} {plan.currency}.</p></div>
+          <div key={plan.id}><h2 className="text-lg font-semibold">¿{plan.name.replace(/^Numerathum\s+/, '')} tiene opción mensual?</h2><p className="mt-2 text-sm leading-relaxed text-muted-foreground">{plan.name.replace(/^Numerathum\s+/, '')} está disponible exclusivamente con vigencia anual, por {formatDecimal(plan.options.annual!.priceAmount, plan.currency)}.</p></div>
         ))}
       </div>
     </div>
