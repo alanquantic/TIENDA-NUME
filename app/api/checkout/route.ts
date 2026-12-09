@@ -16,23 +16,7 @@ import { createPpOrder } from '@/lib/payments/paypal';
 import { orderAccessCookie } from '@/lib/order-access';
 import { requestContext } from '@/lib/meta-capi';
 import { identityCookies } from '@/lib/meta-identity';
-import {
-  reportsForSlug,
-  AGENDA_2025_COLORS,
-  type ReportEngine,
-  type ReportKey,
-} from '@/lib/report-catalog';
-
-/** Lo que se guarda en orderItems.metadata.reports (lo lee el fulfillment). */
-type ReportMetaOut = {
-  key: ReportKey;
-  kind: 'static' | 'generated';
-  engine?: ReportEngine;
-  label: string;
-  variant?: string;
-  person?: { name: string; birthDate: string };
-  partner?: { name: string; birthDate: string } | null;
-};
+import { buildReportMetas } from '@/lib/report-metas';
 
 export const runtime = 'nodejs';
 
@@ -43,23 +27,6 @@ function generateOrderNumber(): string {
   const stamp = Date.now().toString(36);
   const rand = randomBytes(2).toString('hex');
   return `NUME-${(stamp + rand).toUpperCase()}`;
-}
-
-/**
- * Deriva el color (variant) de un estático con versiones a partir de la variante
- * comprada. Preferimos `attributes.color`; si falta, se infiere del nombre.
- */
-function variantColor(
-  attributes: Record<string, unknown>,
-  variantName: string | null,
-): string | undefined {
-  const colors = AGENDA_2025_COLORS as readonly string[];
-  const attr = attributes?.color;
-  if (typeof attr === 'string' && colors.includes(attr)) return attr;
-  const n = (variantName ?? '').toLowerCase();
-  if (n.startsWith('mora')) return 'morado'; // "Morada" (sitio) → código "morado"
-  if (colors.includes(n)) return n;
-  return undefined;
 }
 
 /**
@@ -224,43 +191,12 @@ export async function POST(req: Request) {
 
   // Datos de reporte por (variantId, reportKey). Dos productos que compartan el
   // mismo reportKey capturan datos por separado (regalo para otra persona).
-  const reportByVariantAndKey = new Map(
-    (input.reports ?? []).map((r) => [`${r.variantId}:${r.reportKey}`, r]),
-  );
+  const reportInputs = input.reports ?? [];
 
   await db.insert(orderItems).values(
     quote.lines.map((line) => {
       // Un producto puede entregar varios reportes (membresías, kits, bundles).
-      const reportMetas = reportsForSlug(line.slug).flatMap((m): ReportMetaOut[] => {
-        if (m.kind === 'static') {
-          // PDF pre-hecho: sin person/partner. Agenda 2025 lleva `variant` (color).
-          return [
-            {
-              key: m.report,
-              kind: 'static' as const,
-              engine: m.engine,
-              label: m.label,
-              ...(m.needsVariant
-                ? { variant: variantColor(line.variantAttributes, line.variantName) }
-                : {}),
-            },
-          ];
-        }
-        // Generado: usa los datos capturados para ESTA variante + reporte.
-        const reportInput = reportByVariantAndKey.get(`${line.variantId}:${m.report}`);
-        if (!reportInput) return [];
-        return [
-          {
-            key: m.report,
-            kind: 'generated' as const,
-            engine: m.engine,
-            label: m.label,
-            person: reportInput.person,
-            // Solo los que lo piden reciben pareja (los demás darían 422).
-            partner: m.needsPartner ? (reportInput.partner ?? null) : null,
-          },
-        ];
-      });
+      const { metas: reportMetas } = buildReportMetas(line, reportInputs);
       const metadata: Record<string, unknown> = reportMetas.length ? { reports: reportMetas } : {};
       return {
         orderId: order.id,

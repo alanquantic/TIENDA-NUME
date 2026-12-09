@@ -99,7 +99,11 @@ export async function expireAbandonedOrders(): Promise<{
   const pending = await db
     .select()
     .from(orders)
-    .where(and(eq(orders.status, 'pending'), lt(orders.createdAt, cutoff)))
+    .where(and(
+      eq(orders.status, 'pending'),
+      lt(orders.createdAt, cutoff),
+      sql`(${orders.metadata}->>'origin') IS DISTINCT FROM 'office'`,
+    ))
     .orderBy(asc(orders.createdAt))
     .limit(BATCH);
 

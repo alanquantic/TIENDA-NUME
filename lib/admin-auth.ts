@@ -19,3 +19,17 @@ export async function isAdminAuthed(): Promise<boolean> {
   if (!user || !isAdminUser(user)) return false;
   return verifyAdminMfaCookie(cookies().get(ADMIN_MFA_COOKIE)?.value, user.id);
 }
+
+/**
+ * Admin que está actuando (para la bitácora). null si no hay sesión de admin
+ * con el 2FA hecho: las rutas que registran acciones deben responder 401.
+ */
+export async function currentAdminActor(): Promise<{ id: string; email: string; name: string | null } | null> {
+  const user = await getSessionUser();
+  if (!user || !isAdminUser(user)) return null;
+  if (!(await verifyAdminMfaCookie(cookies().get(ADMIN_MFA_COOKIE)?.value, user.id))) return null;
+  const meta = user.metadata ?? {};
+  const name = [meta.first_name, meta.last_name].filter((v) => typeof v === 'string' && v.trim()).join(' ')
+    || (typeof meta.name === 'string' ? meta.name : '');
+  return { id: user.id, email: user.email, name: name || null };
+}
