@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from './db';
 import { config } from './config';
 import { adminHref } from './admin-path';
@@ -24,10 +24,11 @@ import {
   type ExternalHookKind,
   type ItemLike,
 } from './external-hooks';
-import { orderOriginOf } from './external-purchase';
+import { orderOriginOf, type OrderActor } from './external-purchase';
 import { logAdminAction } from './office/audit';
 import { officeSystemFor } from './office/systems';
 import {
+  adminAuditLog,
   categories,
   digitalAssets,
   discountCodes,
@@ -37,6 +38,8 @@ import {
   orders,
   productVariants,
   products,
+  type Order,
+  type OrderItem,
 } from './db/schema';
 
 type ReportMeta = {
@@ -348,7 +351,33 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
     requiresInvoice: order.requiresInvoice,
   }, order.id);
 
-  const toItemLike = (item: (typeof items)[number]): ItemLike => ({
+  await notifyOrderPurchases(order, items, info);
+}
+
+function officePurchaseError(result: Awaited<ReturnType<typeof notifyExternalPurchase>>): string | null {
+  if (!result.delivery?.ok) return result.delivery?.error ?? result.skipped ?? 'Aviso sin respuesta.';
+  if (result.route === 'online') return null;
+  const body = result.delivery.body as { ok?: unknown; results?: unknown } | null;
+  const accepted = new Set<string>();
+  if (body?.ok !== false && Array.isArray(body?.results)) {
+    for (const entry of body.results) {
+      if (entry && typeof entry.itemId === 'string' &&
+          ['created', 'renewed', 'already_applied'].includes(entry.action)) {
+        accepted.add(entry.itemId);
+      }
+    }
+  }
+  return result.payload.triggeredBy.every((item) => accepted.has(item.id))
+    ? null : 'El sistema no confirmó la activación de todos los productos.';
+}
+
+async function notifyOrderPurchases(
+  order: Order,
+  items: OrderItem[],
+  info: Map<string, ProductInfo>,
+  retry?: { actor: OrderActor; completed: ReadonlySet<string> },
+) {
+  const toItemLike = (item: OrderItem): ItemLike => ({
     id: item.id,
     slug: item.productId ? (info.get(item.productId)?.slug ?? null) : null,
     name: item.name,
@@ -363,7 +392,8 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
 
   const byGroup = new Map<ExternalHookKind, ItemLike[]>();
   for (const item of items) {
-    const group = groupOf(item.productId);
+    const product = item.productId ? info.get(item.productId) : undefined;
+    const group = product ? groupForProduct(product.slug, product.categorySlug) : null;
     if (!group || !hasExternalHook(group)) continue;
     const list = byGroup.get(group) ?? [];
     list.push(toItemLike(item));
@@ -371,7 +401,10 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
   }
 
   const { origin, createdBy } = orderOriginOf(order.metadata);
+  const actor = retry?.actor ?? createdBy;
+  const outcomes: { kind: ExternalHookKind; status: 'ok' | 'error' | 'not_configured' }[] = [];
   for (const [kind, triggerItems] of byGroup) {
+    if (retry?.completed.has(kind)) continue;
     const result = await notifyExternalPurchase({
       kind,
       order,
@@ -379,12 +412,14 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
       triggerItems,
     });
     // Ventas de oficina: lo que respondió cada sistema queda en la bitácora.
-    if (origin === 'office' && createdBy) {
+    if (origin === 'office' && actor) {
+      const deliveryError = officePurchaseError(result);
+      const status = result.skipped === 'not_configured' ? 'not_configured' : deliveryError ? 'error' : 'ok';
+      outcomes.push({ kind, status });
       await logAdminAction({
-        actor: createdBy,
+        actor,
         action: 'office_order.hook',
-        status: result.skipped ? (result.skipped === 'not_configured' ? 'not_configured' : 'error')
-          : result.delivery?.ok ? 'ok' : 'error',
+        status,
         system: officeSystemFor(kind),
         customerEmail: order.customerEmail,
         orderId: order.id,
@@ -394,12 +429,40 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
           url: result.delivery?.url ?? null,
           httpStatus: result.delivery?.httpStatus ?? null,
           response: result.delivery?.body ?? null,
-          error: result.delivery?.error ?? result.skipped,
+          error: deliveryError,
           items: result.payload.triggeredBy.map((i) => ({ id: i.id, name: i.name, access: i.access })),
         },
       });
     }
   }
+  return outcomes;
+}
+
+/** Reintenta los avisos que el receptor todavía no confirmó para este pedido. */
+export async function retryOfficeOrder(orderId: string, actor: OrderActor) {
+  const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+  if (!order || orderOriginOf(order.metadata).origin !== 'office') return null;
+  if (order.status === 'pending') {
+    await fulfillOrder(order.id, { paymentIntentId: `OFICINA-${order.number}` });
+    return { processed: true, outcomes: [] };
+  }
+  if (order.status !== 'paid' && order.status !== 'fulfilled') return null;
+
+  const [items, audit] = await Promise.all([
+    db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
+    db.select({ detail: adminAuditLog.detail, status: adminAuditLog.status })
+      .from(adminAuditLog)
+      .where(and(eq(adminAuditLog.orderId, order.id), eq(adminAuditLog.action, 'office_order.hook')))
+      .orderBy(desc(adminAuditLog.createdAt), desc(adminAuditLog.id)),
+  ]);
+  const latest = new Map<string, string>();
+  for (const entry of audit) {
+    const kind = (entry.detail as { kind?: unknown } | null)?.kind;
+    if (typeof kind === 'string' && !latest.has(kind)) latest.set(kind, entry.status);
+  }
+  const completed = new Set([...latest].filter(([, status]) => status === 'ok').map(([kind]) => kind));
+  const outcomes = await notifyOrderPurchases(order, items, await productInfoFor(items), { actor, completed });
+  return { processed: false, outcomes };
 }
 
 export async function notifyOrderFailed(orderId: string): Promise<void> {

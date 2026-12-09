@@ -214,10 +214,7 @@ export async function GET(req: Request) {
         throw new Error(`Se esperaba resultado legacy para ${reportRow.reportKey}`);
       }
 
-      await db
-        .update(generatedReports)
-        .set({ status: 'ready', url: result.url, error: null, updatedAt: new Date() })
-        .where(eq(generatedReports.id, reportRow.id));
+      await markGeneratedReportReady({ rowId: reportRow.id, pdfUrl: result.url });
       ready++;
     } catch (error) {
       await db

@@ -1,5 +1,5 @@
 import 'server-only';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db } from '../db';
 import { orderItems, orders } from '../db/schema';
@@ -9,6 +9,7 @@ import { fromMinorToDecimalString } from '../money';
 import { priceLines } from '../pricing';
 import { buildReportMetas } from '../report-metas';
 import type { OrderActor } from '../external-purchase';
+import { MEMBERSHIP_SLUGS } from '../product-groups';
 import { logAdminAction } from './audit';
 import { OfficeOrderError, officeAmounts, type OfficeOrderInput } from './order-input';
 
@@ -30,6 +31,22 @@ export async function createOfficeOrder(
   input: OfficeOrderInput,
   actor: OrderActor,
 ): Promise<{ orderId: string; number: string; status: string }> {
+  const requestHash = input.requestId
+    ? createHash('sha256').update(JSON.stringify(input)).digest('hex')
+    : null;
+  const previousOrder = async (client: Pick<typeof db, 'select'>) => {
+    if (!input.requestId) return undefined;
+    const [existing] = await client.select().from(orders).where(eq(orders.id, input.requestId)).limit(1);
+    if (!existing) return undefined;
+    const metadata = existing.metadata as { origin?: string; createdBy?: OrderActor; officeRequestHash?: string };
+    if (metadata.origin !== 'office' || metadata.createdBy?.id !== actor.id || metadata.officeRequestHash !== requestHash) {
+      throw new OfficeOrderError('La solicitud corresponde a otra venta. Abre un formulario nuevo.');
+    }
+    return existing;
+  };
+  const previous = await previousOrder(db);
+  if (previous) return completeOfficeOrder(previous, actor);
+
   // Precio y disponibilidad desde la BD (lanza PricingError si algo no cuadra).
   const priced = await priceLines(input.items);
   const physical = priced.lines.find((line) => line.type === 'physical');
@@ -37,6 +54,12 @@ export async function createOfficeOrder(
     throw new OfficeOrderError(
       `"${physical.name}" es un producto físico: las ventas de oficina solo admiten productos digitales.`,
     );
+  }
+  const membershipQuantity = priced.lines
+    .filter((line) => (MEMBERSHIP_SLUGS as readonly string[]).includes(line.slug))
+    .reduce((quantity, line) => quantity + line.quantity, 0);
+  if (membershipQuantity > 1) {
+    throw new OfficeOrderError('Registra una sola membresía por venta.');
   }
 
   // Todos los reportes generados necesitan sus datos (en línea se capturan en el checkout).
@@ -55,53 +78,66 @@ export async function createOfficeOrder(
     input.chargedAmount,
   );
 
-  const number = generateOrderNumber();
-  const [order] = await db
-    .insert(orders)
-    .values({
-      number,
-      customerEmail: input.email.trim().toLowerCase(),
-      customerFirstName: input.firstName,
-      customerLastName: input.lastName,
-      customerPhone: input.phone,
-      customerBirthDate: input.birthDate ? input.birthDate : null,
-      status: 'pending',
-      provider: 'manual',
-      currency: priced.currency ?? config.currency,
-      subtotalAmount: fromMinorToDecimalString(priced.subtotalMinor),
-      discountAmount: fromMinorToDecimalString(discountMinor),
-      totalAmount: fromMinorToDecimalString(totalMinor),
-      requiresShipping: false,
-      note: input.note || null,
-      metadata: {
-        origin: 'office',
-        createdBy: actor,
-        officePayment: {
-          method: input.paymentMethod,
-          reference: input.paymentReference || null,
+  const { order, created } = await db.transaction(async (tx) => {
+    const [createdOrder] = await tx
+      .insert(orders)
+      .values({
+        id: input.requestId,
+        number: generateOrderNumber(),
+        customerEmail: input.email.trim().toLowerCase(),
+        customerFirstName: input.firstName,
+        customerLastName: input.lastName,
+        customerPhone: input.phone,
+        customerBirthDate: input.birthDate ? input.birthDate : null,
+        status: 'pending',
+        provider: 'manual',
+        currency: priced.currency ?? config.currency,
+        subtotalAmount: fromMinorToDecimalString(priced.subtotalMinor),
+        discountAmount: fromMinorToDecimalString(discountMinor),
+        totalAmount: fromMinorToDecimalString(totalMinor),
+        requiresShipping: false,
+        note: input.note || null,
+        metadata: {
+          origin: 'office',
+          createdBy: actor,
+          ...(requestHash ? { officeRequestHash: requestHash } : {}),
+          officePayment: {
+            method: input.paymentMethod,
+            reference: input.paymentReference || null,
+          },
         },
-      },
-    })
-    .returning();
+      })
+      .onConflictDoNothing({ target: orders.id })
+      .returning();
 
-  await db.insert(orderItems).values(
-    built.map(({ line, metas }) => ({
-      orderId: order.id,
-      productId: line.productId,
-      variantId: line.variantId,
-      name: line.name,
-      variantName: line.variantName,
-      sku: line.sku,
-      type: line.type,
-      unitAmount: fromMinorToDecimalString(line.unitAmountMinor),
-      quantity: line.quantity,
-      totalAmount: fromMinorToDecimalString(line.totalMinor),
-      metadata: metas.length ? { reports: metas } : {},
-    })),
-  );
+    if (!createdOrder) {
+      const existing = await previousOrder(tx);
+      if (!existing) throw new Error('No se pudo recuperar la venta de oficina.');
+      return { order: existing, created: false };
+    }
+
+    await tx.insert(orderItems).values(
+      built.map(({ line, metas }) => ({
+        orderId: createdOrder.id,
+        productId: line.productId,
+        variantId: line.variantId,
+        name: line.name,
+        variantName: line.variantName,
+        sku: line.sku,
+        type: line.type,
+        unitAmount: fromMinorToDecimalString(line.unitAmountMinor),
+        quantity: line.quantity,
+        totalAmount: fromMinorToDecimalString(line.totalMinor),
+        metadata: metas.length ? { reports: metas } : {},
+      })),
+    );
+    return { order: createdOrder, created: true };
+  });
+
+  if (!created) return completeOfficeOrder(order, actor);
 
   const detail = {
-    number,
+    number: order.number,
     paymentMethod: input.paymentMethod,
     paymentReference: input.paymentReference || null,
     subtotalAmount: fromMinorToDecimalString(priced.subtotalMinor),
@@ -122,10 +158,15 @@ export async function createOfficeOrder(
     detail,
   });
 
+  return completeOfficeOrder(order, actor);
+}
+
+async function completeOfficeOrder(order: typeof orders.$inferSelect, actor: OrderActor) {
+  const { number } = order;
+  if (order.status !== 'pending') return { orderId: order.id, number, status: order.status };
   try {
     await fulfillOrder(order.id, { paymentIntentId: `OFICINA-${number}` });
   } catch (err) {
-    // El pedido queda en 'pending' y se puede revisar en /admin/pedidos.
     await logAdminAction({
       actor,
       action: 'office_order.create',

@@ -1,13 +1,15 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAdminHref } from '@/components/admin/admin-path';
+import { formatDecimal } from '@/lib/money';
 
 export type OfficeProductOption = {
   id: string;
   name: string;
+  currency: string;
   /** Membresía, Licencia Arithmax, Numerathum, Reporte… (null = producto normal). */
   groupLabel: string | null;
   /** Reportes generados que piden datos de la persona (y quizá de la pareja). */
@@ -28,7 +30,6 @@ const PAYMENT_OPTIONS = [
 ] as const;
 
 const emptyPerson: Person = { name: '', birthDate: '' };
-const money = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' });
 
 export function OfficeOrderForm({ products }: { products: OfficeProductOption[] }) {
   const router = useRouter();
@@ -53,10 +54,14 @@ export function OfficeOrderForm({ products }: { products: OfficeProductOption[] 
 
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const sending = useRef(false);
+  const requestId = useRef<string>();
   const [done, setDone] = useState<{ orderId: string; number: string; status: string } | null>(null);
 
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const picked = pickProduct ? productById.get(pickProduct) : undefined;
+  const currency = productById.get(lines[0]?.productId)?.currency ?? picked?.currency ?? 'MXN';
+  const displayAmount = (amount: number) => formatDecimal(amount.toFixed(2), currency);
 
   const subtotal = lines.reduce((sum, line) => {
     const variant = productById.get(line.productId)?.variants.find((v) => v.id === line.variantId);
@@ -65,6 +70,11 @@ export function OfficeOrderForm({ products }: { products: OfficeProductOption[] 
 
   function addLine() {
     if (!picked) return;
+    if (lines.length && picked.currency !== currency) {
+      setError('Registra una venta separada por moneda.');
+      return;
+    }
+    setError(null);
     const variantId = pickVariant || picked.variants[0]?.id;
     if (!variantId) return;
     setLines((prev) => {
@@ -105,6 +115,7 @@ export function OfficeOrderForm({ products }: { products: OfficeProductOption[] 
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (sending.current) return;
     setError(null);
     if (lines.length === 0) {
       setError('Agrega al menos un producto.');
@@ -125,36 +136,46 @@ export function OfficeOrderForm({ products }: { products: OfficeProductOption[] 
     });
 
     const total = paymentMethod === 'cortesia' ? 0 : chargedAmount ? Number(chargedAmount) : subtotal;
-    if (!window.confirm(`¿Registrar la venta a ${email} por ${money.format(total)}? Se activarán los accesos y se avisará al cliente.`)) {
+    if (!window.confirm(`¿Registrar la venta a ${email} por ${displayAmount(total)}?`)) {
       return;
     }
 
+    requestId.current ??= window.crypto.randomUUID();
+    sending.current = true;
     setLoading(true);
-    const res = await fetch('/api/admin/oficina/ventas', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email,
-        firstName,
-        lastName,
-        phone,
-        birthDate: birthDate || null,
-        items: lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })),
-        reports,
-        paymentMethod,
-        paymentReference: paymentReference || null,
-        chargedAmount: paymentMethod === 'cortesia' ? null : chargedAmount || null,
-        note: note || null,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    setLoading(false);
-    if (!res.ok) {
-      setError(data.error ?? 'No se pudo registrar la venta.');
-      return;
+    try {
+      const res = await fetch('/api/admin/oficina/ventas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requestId: requestId.current,
+          email,
+          firstName,
+          lastName,
+          phone,
+          birthDate: birthDate || null,
+          items: lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })),
+          reports,
+          paymentMethod,
+          paymentReference: paymentReference || null,
+          chargedAmount: paymentMethod === 'cortesia' ? null : chargedAmount || null,
+          note: note || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.orderId) {
+        if (res.status === 400) requestId.current = undefined;
+        setError(data.error ?? 'No se pudo confirmar la venta. Reintenta con los mismos datos.');
+        return;
+      }
+      setDone(data);
+      router.refresh();
+    } catch {
+      setError('No se pudo confirmar la venta. Reintenta con los mismos datos.');
+    } finally {
+      sending.current = false;
+      setLoading(false);
     }
-    setDone(data);
-    router.refresh();
   }
 
   const input = 'w-full rounded-lg border border-[hsl(var(--border))] bg-transparent px-3 py-2';
@@ -166,7 +187,7 @@ export function OfficeOrderForm({ products }: { products: OfficeProductOption[] 
       <div className={box}>
         <h2 className="font-medium">Venta registrada: {done.number}</h2>
         <p className="text-sm text-[hsl(var(--muted-foreground))]">
-          Estado del pedido: {done.status}. La respuesta de cada sistema quedó en la bitácora.
+          Estado del pedido: {done.status}. Consulta las activaciones en el detalle del pedido.
         </p>
         <div className="flex flex-wrap gap-4 text-sm">
           <Link href={adminHref(`/pedidos/${done.orderId}`)} className="hover:underline">
@@ -239,7 +260,7 @@ export function OfficeOrderForm({ products }: { products: OfficeProductOption[] 
               <select value={pickVariant} onChange={(e) => setPickVariant(e.target.value)} className={input}>
                 {picked.variants.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.name} · {money.format(Number(v.price))}
+                    {v.name} · {formatDecimal(v.price, picked.currency)}
                   </option>
                 ))}
               </select>
@@ -268,7 +289,7 @@ export function OfficeOrderForm({ products }: { products: OfficeProductOption[] 
                       <p className="font-medium">{product.name}</p>
                       <p className="text-sm text-[hsl(var(--muted-foreground))]">
                         {variant.name !== 'Default' ? `${variant.name} · ` : ''}
-                        {money.format(Number(variant.price))}
+                        {formatDecimal(variant.price, product.currency)}
                         {product.staticReports.length > 0 && ` · Incluye: ${product.staticReports.join(', ')}`}
                       </p>
                     </div>
@@ -394,10 +415,10 @@ export function OfficeOrderForm({ products }: { products: OfficeProductOption[] 
           </div>
         </div>
         <p className="text-sm">
-          Catálogo: <strong>{money.format(subtotal)}</strong>
+          Catálogo: <strong>{displayAmount(subtotal)}</strong>
           {' · '}Cobrado:{' '}
           <strong>
-            {money.format(paymentMethod === 'cortesia' ? 0 : chargedAmount ? Number(chargedAmount) || 0 : subtotal)}
+            {displayAmount(paymentMethod === 'cortesia' ? 0 : chargedAmount ? Number(chargedAmount) || 0 : subtotal)}
           </strong>
         </p>
       </section>

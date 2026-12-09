@@ -26,6 +26,7 @@ export default async function NewOfficeSale() {
       productId: products.id,
       name: products.name,
       slug: products.slug,
+      currency: products.currency,
       categorySlug: categories.slug,
       variantId: productVariants.id,
       variantName: productVariants.name,
@@ -50,6 +51,7 @@ export default async function NewOfficeSale() {
       product = {
         id: row.productId,
         name: row.name,
+        currency: row.currency,
         groupLabel: group ? GROUP_LABEL[group] ?? null : reports.length ? 'Reporte' : null,
         reports: reports
           .filter((r) => r.kind === 'generated')

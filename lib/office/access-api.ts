@@ -34,7 +34,7 @@ async function callAccess(
     'X-Nume-Event': event,
     'X-Nume-Kind': payload.kind,
     'X-Nume-Delivery': requestId,
-  });
+  }, true);
   return { configured: true, system, requestId, ...result };
 }
 

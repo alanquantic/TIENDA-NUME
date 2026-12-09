@@ -7,7 +7,7 @@ Módulo del admin de la tienda para registrar ventas hechas en oficina, sin pasa
 - Generar reportes y reportes IA con los datos que pide cada uno.
 - Consultar una bitácora con quién hizo cada acción y qué respondió cada sistema.
 
-Rama: `claude/admin-ventas-oficina`.
+Rama de integración: `codex/ventas-oficina`.
 
 ## Decisiones
 
@@ -32,7 +32,9 @@ La venta de oficina no tiene un flujo propio. Se crea un pedido y se procesa con
    - El id de pago es `OFICINA-<número>`, así que no se trata como pedido de prueba.
 3. `fulfillOrder` lo marca como pagado y hace lo mismo que con una compra en línea: genera los reportes, lo sube a Monday, envía el correo de confirmación y el aviso al admin, y avisa a los sistemas externos.
 4. El aviso a los sistemas externos lleva el mismo payload que `purchase.completed`, más `order.origin: "office"` y `order.createdBy`. Se envía a la ruta `/purchase` de oficina de cada sistema; si ese sistema no la tiene, se usa el webhook de compra en línea.
-5. La respuesta de cada sistema (código HTTP y cuerpo) queda en la bitácora.
+5. La respuesta de cada sistema queda en la bitácora. Las rutas de oficina confirman cada producto con `itemId` y `action`. El detalle del pedido permite reintentar avisos sin confirmar con el mismo `deliveryId`.
+
+El pedido y sus líneas se guardan juntos. El formulario conserva el mismo identificador al repetir una solicitud con los mismos datos. La membresía de Nume habilita el blog premium con la cuenta del cliente. Los reportes del pedido llegan por enlace al correo. Si un reporte se demora o se recupera mediante el cron, la tienda avisa cuando está listo.
 
 **Montos.** Si no se captura un monto, se cobra el precio de catálogo. Si se cobra menos, la diferencia se registra como descuento. No se permite cobrar más que el catálogo. La cortesía se registra con total de $0.
 
@@ -48,7 +50,7 @@ Cada sistema expone tres rutas bajo una URL base, firmadas con `X-Signature` (HM
 |---|---|---|
 | Arithmax | licencias | `ARITHMAX_OFFICE_API_URL` |
 | Numerathum | Numerathum, Kit Primavera, Agenda física 2026 | `NUMERATHUM_OFFICE_API_URL` |
-| Membresías (nume) | membresías 180/360 | `MEMBERSHIP_OFFICE_API_URL` (pendiente) |
+| Membresías (nume) | membresías 180/360 | `MEMBERSHIP_OFFICE_API_URL` |
 
 Rutas: `<base>/purchase`, `<base>/resend-access` y `<base>/account-lookup`.
 
@@ -57,6 +59,7 @@ URLs de producción entregadas:
 ```
 ARITHMAX_OFFICE_API_URL=https://arithmax-backend-production.up.railway.app/webhooks/store/office
 NUMERATHUM_OFFICE_API_URL=https://numerathum.numerologia-cotidiana.com/api/webhooks/store-office
+MEMBERSHIP_OFFICE_API_URL=https://api-nume-production.up.railway.app/api/v1/webhooks/store/office
 ```
 
 ## Lo que se hizo
@@ -94,24 +97,14 @@ NUMERATHUM_OFFICE_API_URL=https://numerathum.numerologia-cotidiana.com/api/webho
 
 ## Pendientes
 
-### Antes de mergear a `main`
-- [ ] **Confirmar el contrato de `/purchase` de oficina** con Arithmax y Numerathum. La tienda envía el mismo payload que `purchase.completed`, más `order.origin` y `order.createdBy`. Si esas rutas esperan otro formato, hay que ajustar `notifyExternalPurchase`.
-- [ ] Confirmar que esas APIs responden con el formato acordado: `results[]` con `action` (`created`, `renewed` o `already_applied`) en la compra, `status: "sent"` en el reenvío y `exists`/`planCode`/`expiresAt` en la consulta. La bitácora resume lo que hizo cada sistema a partir de esos campos.
-- [ ] **Correr la migración 0013 en Neon** antes del merge. Sin la tabla, el admin de oficina falla.
-- [ ] Variables en Vercel: `ARITHMAX_OFFICE_API_URL` y `NUMERATHUM_OFFICE_API_URL` (URL base, sin `/purchase`). Confirmar que `STORE_WEBHOOK_SECRET` existe y tiene el mismo valor que en las APIs.
-- [ ] Desplegar las rutas nuevas de Arithmax y Numerathum (estaban pendientes de despliegue).
+### Antes de habilitar en producción
 
-### Después del merge
-- [ ] Prueba de punta a punta en producción con un correo de prueba:
-  - [ ] Venta de licencia de Arithmax.
-  - [ ] Venta de plan de Numerathum.
-  - [ ] Venta de un reporte IA.
-  - [ ] Revisar en la bitácora, en Monday y en el correo del cliente.
-- [ ] Probar el reenvío de accesos y la consulta de cuenta en ambos sistemas.
+- [x] Migración `0013` de la tienda aplicada en Neon.
+- [x] Rutas de oficina de Arithmax y Numerathum integradas en sus ramas principales. Cada sistema tiene su propia migración de oficina.
+- [x] Rutas de oficina de membresías en la rama `codex/ventas-oficina` de API-NUME. Reutilizan el alta y la renovación de la API y el correo de restablecimiento para el reenvío.
+- [ ] Confirmar las migraciones y los despliegues de los receptores. En Vercel, configurar las tres URLs base y comprobar que `STORE_WEBHOOK_SECRET` coincide con el valor de los receptores.
+- [ ] Configurar `MONDAY_OFFICE_PAYMENT_INDEXES` con los índices reales de los métodos habilitados por tablero. La variable acepta JSON con el formato `{"ID_TABLERO":{"efectivo":1,"tarjeta":2,"transferencia":3,"cortesia":4}}`. Los valores del ejemplo solo ilustran la estructura.
+- [ ] Desde un entorno de pruebas, registrar un alta y una renovación de membresía, una licencia de Arithmax, un plan de Numerathum y un reporte IA. Confirmar el acceso al blog premium, la consulta y el reenvío de accesos, la bitácora, Monday y la entrega del reporte por correo.
+- [ ] Probar un fallo de activación y recuperarlo desde el mismo pedido.
 
-### Abiertos
-- [ ] **Membresías (nume):** falta que la API de nume implemente las rutas de oficina (`purchase`, `resend-access`, `account-lookup`). Mientras tanto:
-  - Las ventas de membresía usan el webhook normal, que hoy está inactivo, y en la bitácora salen como "Sin conectar".
-  - En el panel de accesos, Membresías aparece como "(pendiente)".
-- [ ] **Monday:** las ventas en línea marcan la forma de pago (PayPal, Mercado Pago o Stripe). Para las de oficina esa columna queda vacía. Falta saber qué opción del tablero usar ("Efectivo", "Oficina", etc.) para conectarla.
-- [ ] Una venta con varias unidades de un reporte usa los mismos datos para todas las unidades. Si cada unidad es para una persona distinta, se registran ventas separadas.
+Una venta con varias unidades de un reporte comparte los datos de la persona. Para personas distintas, registra ventas separadas.

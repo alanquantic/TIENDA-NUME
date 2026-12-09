@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { asc, desc, eq } from 'drizzle-orm';
 import { ExtraDownloadButton } from '@/components/admin/extra-download-button';
+import { OfficeOrderRetry } from '@/components/admin/office-order-retry';
 import { adminHref } from '@/lib/admin-path';
 import { db } from '@/lib/db';
 import {
@@ -195,6 +196,9 @@ export default async function OrderDetail({ params }: { params: { id: string } }
                   );
                 })}
               </ul>
+            )}
+            {['pending', 'paid', 'fulfilled'].includes(order.status) && (
+              <OfficeOrderRetry orderId={order.id} pending={order.status === 'pending'} />
             )}
           </Card>
         )}

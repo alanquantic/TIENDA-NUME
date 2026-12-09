@@ -61,6 +61,7 @@ export async function postSignedJson(
   url: string,
   payload: unknown,
   extraHeaders: Record<string, string> = {},
+  requireSignature = false,
 ): Promise<SignedPostResult> {
   // Se firma EXACTAMENTE el mismo string que se envía como cuerpo.
   const body = JSON.stringify(payload);
@@ -68,6 +69,8 @@ export async function postSignedJson(
   const secret = process.env.STORE_WEBHOOK_SECRET;
   if (secret) {
     headers['X-Signature'] = createHmac('sha256', secret).update(body).digest('hex');
+  } else if (requireSignature) {
+    return { url, httpStatus: null, ok: false, body: null, error: 'Falta STORE_WEBHOOK_SECRET.' };
   } else {
     console.warn(`[hook] sin STORE_WEBHOOK_SECRET: ${url} se llama SIN firma y puede responder 401.`);
   }
@@ -145,7 +148,7 @@ export async function notifyExternalPurchase(input: {
     'X-Nume-Event': payload.event,
     'X-Nume-Kind': payload.kind,
     'X-Nume-Delivery': payload.deliveryId,
-  });
+  }, payload.order.origin === 'office');
   if (!delivery.ok) {
     console.error(`[hook:${input.kind}] ${url} falló para ${payload.order.number}: ${delivery.error}`);
   }

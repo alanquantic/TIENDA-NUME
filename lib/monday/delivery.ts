@@ -8,6 +8,16 @@ import { buildReportPayload, reportOrderReference, REPORTS_ORDER_COLUMN } from '
 import type { MondayItem, MondayOrder, MondayJob } from './shared';
 import { MondayError, type MondayClient } from './client';
 
+function officePaymentIndex(order: MondayOrder, boardId: string): number | undefined {
+  const metadata = order.metadata as { origin?: string; officePayment?: { method?: string } } | null;
+  const method = metadata?.officePayment?.method;
+  const raw = process.env.MONDAY_OFFICE_PAYMENT_INDEXES?.trim();
+  if (order.provider !== 'manual' || metadata?.origin !== 'office' || !method || !raw) return;
+  const boards = JSON.parse(raw) as Record<string, Record<string, unknown>> | null;
+  const index = boards?.[boardId]?.[method];
+  if (typeof index === 'number' && Number.isSafeInteger(index) && index >= 0) return index;
+}
+
 export const MAX_MONDAY_ATTEMPTS = 8;
 export const MONDAY_LEASE_MS = 5 * 60_000;
 
@@ -65,6 +75,11 @@ export async function deliverMondayOrder(orderId: string, store: MondayDeliveryS
         : job.kind === 'agenda-2026'
         ? buildAgenda2026Payload(order, items, { productId: job.productId, postalColumnType: existing.postalColumnType })
         : buildAgenda2027Payload(order, items, { productId: job.productId, postalColumnType: existing.postalColumnType });
+      const officeIndex = officePaymentIndex(order, job.boardId);
+      if (officeIndex !== undefined) {
+        const column = isNumerathum || isArithmax || isCourse || isReport ? 'status2' : 'estado';
+        payload.columns[column] = { index: officeIndex };
+      }
       itemId = await client.createPurchaseItem({
         boardId: job.boardId, groupId, orderId, payload, kind: job.kind,
         idempotencySuffix: reference !== order.number ? job.productId : undefined,

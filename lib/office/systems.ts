@@ -8,7 +8,7 @@
 //
 //   ARITHMAX_OFFICE_API_URL=https://arithmax-backend-production.up.railway.app/webhooks/store/office
 //   NUMERATHUM_OFFICE_API_URL=https://numerathum.numerologia-cotidiana.com/api/webhooks/store-office
-//   MEMBERSHIP_OFFICE_API_URL=  ← pendiente (la API de nume aún no tiene estas rutas)
+//   MEMBERSHIP_OFFICE_API_URL=https://api-nume-production.up.railway.app/api/v1/webhooks/store/office
 //
 // Se firman con el mismo STORE_WEBHOOK_SECRET que la compra en línea.
 

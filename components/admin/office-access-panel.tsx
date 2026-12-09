@@ -24,10 +24,10 @@ function formatDate(value: unknown): string | null {
 /** Resumen legible de la respuesta (consulta o reenvío). */
 function Summary({ result }: { result: Result }) {
   const body = (result.response ?? {}) as Record<string, unknown>;
-  if (result.action === 'lookup' && result.ok && body.exists === false) {
+  if (result.ok && body.exists === false) {
     return <p>No existe una cuenta con ese correo. Se creará al registrar una venta.</p>;
   }
-  if (result.ok) {
+  if (result.ok && (result.action === 'lookup' || body.status === 'sent')) {
     const rows: [string, string | null][] = [
       ['Cuenta', typeof body.email === 'string' ? body.email : null],
       ['Nombre', typeof body.name === 'string' ? body.name : null],
@@ -56,7 +56,7 @@ function Summary({ result }: { result: Result }) {
       ? 'No existe una cuenta con ese correo en este sistema.'
       : code === 'rate_limited'
         ? 'Se alcanzó el límite de reenvíos para este correo. Intenta en una hora.'
-        : (typeof body.message === 'string' && body.message) || result.error || 'El sistema respondió con un error.';
+        : (typeof body.message === 'string' && body.message) || result.error || 'El sistema no confirmó la operación.';
   return (
     <p className="text-red-600">
       {message}
@@ -80,15 +80,20 @@ export function OfficeAccessPanel({ systems }: { systems: OfficeSystemOption[] }
     if (action === 'resend' && !window.confirm(`¿Reenviar los accesos de ${current?.label} a ${email}?`)) return;
     setLoading(action);
     setResult(null);
-    const res = await fetch('/api/admin/oficina/accesos', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, system, email }),
-    });
-    const data = await res.json().catch(() => ({}));
-    setLoading(null);
-    setResult({ action, ok: res.ok && data.ok !== false, ...data });
-    router.refresh();
+    try {
+      const res = await fetch('/api/admin/oficina/accesos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, system, email }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setResult({ ...data, action, ok: res.ok && data.ok === true });
+      router.refresh();
+    } catch {
+      setResult({ action, ok: false, error: 'No se recibió respuesta. Consulta la bitácora antes de reintentar.' });
+    } finally {
+      setLoading(null);
+    }
   }
 
   const input = 'w-full rounded-lg border border-[hsl(var(--border))] bg-transparent px-3 py-2';

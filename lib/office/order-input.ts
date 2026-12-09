@@ -16,6 +16,7 @@ export const OFFICE_PAYMENT_LABEL: Record<OfficePaymentMethod, string> = {
 const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inválida.');
 
 export const officeOrderSchema = z.object({
+  requestId: z.uuid().optional(),
   email: z.string().trim().email('Correo inválido.'),
   firstName: z.string().trim().min(1, 'El nombre es obligatorio.'),
   lastName: z.string().trim().min(1, 'Los apellidos son obligatorios.'),
