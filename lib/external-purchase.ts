@@ -119,7 +119,14 @@ export type PurchaseOrder = {
   billingInfo: Record<string, unknown> | null;
   /** TODOS los ítems del pedido, no solo los del grupo. */
   items: PurchaseItem[];
+  /** 'office' = venta registrada a mano desde el admin (compra en oficina). */
+  origin: OrderOrigin;
+  /** Admin que registró la venta de oficina; null en compras en línea. */
+  createdBy: OrderActor | null;
 };
+
+export type OrderOrigin = 'online' | 'office';
+export type OrderActor = { id: string; email: string; name: string | null };
 
 export type ExternalPurchasePayload = {
   event: typeof EXTERNAL_EVENT;
@@ -161,7 +168,23 @@ export type OrderLike = {
   customerLastName: string | null;
   customerPhone: string | null;
   customerBirthDate: string | null;
+  /** orders.metadata: de aquí salen `origin` y `createdBy` (ventas de oficina). */
+  metadata?: unknown;
 };
+
+/** Origen y autor de un pedido según su metadata. */
+export function orderOriginOf(metadata: unknown): { origin: OrderOrigin; createdBy: OrderActor | null } {
+  const meta = (metadata ?? {}) as { origin?: unknown; createdBy?: Partial<OrderActor> | null };
+  if (meta.origin !== 'office') return { origin: 'online', createdBy: null };
+  const by = meta.createdBy;
+  return {
+    origin: 'office',
+    createdBy:
+      by && typeof by.id === 'string' && typeof by.email === 'string'
+        ? { id: by.id, email: by.email, name: by.name ?? null }
+        : null,
+  };
+}
 
 /** Ítem del pedido + su slug (order_items guarda snapshot, no el slug). */
 export type ItemLike = {
@@ -296,6 +319,7 @@ export function buildPurchasePayload(input: {
       requiresInvoice: order.requiresInvoice,
       billingInfo: (order.billingInfo as Record<string, unknown> | null) ?? null,
       items: input.items.map((i) => toItem(i, startsAt)),
+      ...orderOriginOf(order.metadata),
     },
     triggeredBy: input.triggerItems.map((i) => toItem(i, startsAt)),
   };

@@ -537,3 +537,36 @@ export type GeneratedReport = typeof generatedReports.$inferSelect;
 export type AdminTwoFactor = typeof adminTwoFactor.$inferSelect;
 export type EmailMessage = typeof emailMessages.$inferSelect;
 export type AbandonedCart = typeof abandonedCarts.$inferSelect;
+
+// ───────────────────────────────────────────────────────────────
+// Bitácora del admin: ventas de oficina, consultas y reenvíos de accesos, y la
+// respuesta de cada sistema externo. Solo se inserta; nunca se edita.
+// ───────────────────────────────────────────────────────────────
+
+export const adminAuditLog = pgTable(
+  'admin_audit_log',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    // Admin que hizo la acción (identidad de la API de nume).
+    actorId: text('actor_id').notNull(),
+    actorEmail: text('actor_email').notNull(),
+    // office_order.create | office_order.hook | access.lookup | access.resend
+    action: text('action').notNull(),
+    // ok | error | not_configured
+    status: text('status').notNull(),
+    // Sistema externo: arithmax | numerathum | membresias (null si no aplica).
+    system: text('system'),
+    customerEmail: text('customer_email'),
+    orderId: uuid('order_id').references(() => orders.id, { onDelete: 'set null' }),
+    // Lo que se pidió, lo que respondió el sistema (HTTP + cuerpo) y el error.
+    detail: jsonb('detail').notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    createdIdx: index('idx_admin_audit_log_created').on(table.createdAt),
+    emailIdx: index('idx_admin_audit_log_email').on(table.customerEmail),
+    orderIdx: index('idx_admin_audit_log_order').on(table.orderId),
+  }),
+);
+
+export type AdminAuditLog = typeof adminAuditLog.$inferSelect;
