@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  AGENDA_2027_PRODUCT_ID, buildAgenda2027Payload, initialAgendaJob,
+  AGENDA_2027_PDF_PRODUCT_ID, AGENDA_2027_PRODUCT_ID, buildAgenda2027Payload, initialAgendaJob,
   type AgendaItem, type AgendaOrder, type MondayJob,
 } from '../lib/monday/agenda-2027';
 import { createMondayClient, MondayError, type MondayClient } from '../lib/monday/client';
 import { deliverMondayOrder, mondayJobDue, type MondayDeliveryStore } from '../lib/monday/delivery';
+import { AGENDA_LIBRO_BUNDLE_ID, AGENDAS_2_BUNDLE_ID, AGENDAS_3_BUNDLE_ID } from '../lib/agenda-bundles';
 
 function order(overrides: Partial<AgendaOrder> = {}): AgendaOrder {
   return {
@@ -23,6 +24,9 @@ function item(color = 'Morada', quantity = 1, totalAmount = '999.00'): AgendaIte
   return { productId: AGENDA_2027_PRODUCT_ID, variantName: color, quantity, totalAmount };
 }
 const items = () => [item(), item('Amarilla')];
+const pdf: AgendaItem = {
+  productId: AGENDA_2027_PDF_PRODUCT_ID, variantName: 'Default', quantity: 1, totalAmount: '790.00',
+};
 
 describe('Agenda 2027 column mapping', () => {
   it('sends ALAN by index 16, sums both colors and leaves ESTATUS empty', () => {
@@ -75,6 +79,41 @@ describe('Agenda 2027 column mapping', () => {
     const columns = buildAgenda2027Payload(order({ totalAmount: '1948.20' }), items()).columns;
     assert.equal(columns.numbers, '1798.20');
     assert.equal(columns.pago, '150.00');
+  });
+
+  it('sends all five Colección 2027 products to the Preventa group', () => {
+    const collection = [
+      item(), pdf,
+      { productId: AGENDA_LIBRO_BUNDLE_ID, variantName: 'Morada', quantity: 1, totalAmount: '1149.00' },
+      { productId: AGENDAS_2_BUNDLE_ID, variantName: '2 moradas', quantity: 1, totalAmount: '1590.00' },
+      { productId: AGENDAS_3_BUNDLE_ID, variantName: '3 amarillas', quantity: 1, totalAmount: '2190.00' },
+    ];
+    for (const product of collection) {
+      const paid = order({ totalAmount: product.totalAmount, shippingAmount: '0.00' });
+      const job = initialAgendaJob(paid, [product]);
+      assert.equal(job?.boardId, '18434858318');
+      assert.equal(job?.groupId, 'new_group');
+      assert.doesNotThrow(() => buildAgenda2027Payload(paid, [product]));
+    }
+  });
+
+  it('identifies a PDF purchase without counting it as an agenda to ship', () => {
+    const payload = buildAgenda2027Payload(order({ totalAmount: '790.00', shippingAmount: '0.00' }), [pdf]);
+    assert.equal(payload.name, 'Ana Pérez · Agenda PDF ×1');
+    assert.equal(payload.columns.numbers, '790.00');
+    assert.ok(!('numbers9' in payload.columns));
+    assert.ok(!('pago' in payload.columns));
+    assert.ok(!('calle' in payload.columns));
+  });
+
+  it('uses one row for a mixed PDF and physical purchase, with physical quantities only', () => {
+    const payload = buildAgenda2027Payload(order({ totalAmount: '1839.00' }), [item(), pdf]);
+    assert.equal(payload.orderNumber, 'NUME-123');
+    assert.equal(payload.name, 'Ana Pérez · Agenda PDF ×1');
+    assert.equal(payload.columns.numbers, '1689.00');
+    assert.equal(payload.columns.pago, '150.00');
+    assert.equal(payload.columns.numbers9, 1);
+    assert.equal(payload.columns.numbers_2, 1);
   });
 
   it('excludes other products and apportions a mixed-order discount in cents', () => {
