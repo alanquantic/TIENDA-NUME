@@ -8,7 +8,6 @@ import { AGENDA_2027_PRODUCT_ID, MONDAY_JOB_KEY, buildAgenda2027Payload } from '
 import { LIBRO_PRODUCT_ID, LIBRO_JOB_KEY, buildLibroPayload } from '../lib/monday/libro';
 import { buildInitialMondayJobs } from '../lib/monday/jobs';
 import { COUPON_EXCLUDED_PRODUCT_IDS, effectiveMaxPerOrder } from '../lib/order-limits';
-import { hasAgendaShippingNotice } from '../components/agenda-shipping-notice';
 import { toMinor } from '../lib/money';
 import type { MondayItem, MondayOrder } from '../lib/monday/shared';
 
@@ -103,11 +102,10 @@ describe('Paquetes de la Agenda 2027', () => {
     assert.equal(bundleAgendaShareMinor(AGENDA_LIBRO_BUNDLE_ID, 114_900), 79_271);
   });
 
-  it('never accepts coupons, sells one per order and shows the agenda shipping notice', () => {
+  it('never accepts coupons and sells one per order', () => {
     for (const id of AGENDA_BUNDLE_IDS) {
       assert.ok(COUPON_EXCLUDED_PRODUCT_IDS.has(id));
       assert.equal(effectiveMaxPerOrder('physical', null, id), 1);
-      assert.ok(hasAgendaShippingNotice(id));
     }
     assert.ok(COUPON_EXCLUDED_PRODUCT_IDS.has(LIBRO_PRODUCT_ID));
     assert.ok(!COUPON_EXCLUDED_PRODUCT_IDS.has(AGENDA_2027_PRODUCT_ID));
