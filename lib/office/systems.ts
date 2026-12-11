@@ -15,7 +15,8 @@
 import type { ExternalHookKind } from '../external-purchase';
 
 export type OfficeSystem = 'arithmax' | 'numerathum' | 'membresias';
-export type OfficeOperation = 'purchase' | 'resend-access' | 'account-lookup';
+// trial-discount: la tienda pregunta si el código de una prueba de Numerathum vale (lib/numerathum-trial-discount.ts).
+export type OfficeOperation = 'purchase' | 'resend-access' | 'account-lookup' | 'trial-discount';
 
 export const OFFICE_SYSTEMS: OfficeSystem[] = ['arithmax', 'numerathum', 'membresias'];
 

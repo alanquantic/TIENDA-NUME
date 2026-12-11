@@ -7,6 +7,13 @@ import { resolveShippingRate } from './shipping';
 import { effectivePrice } from './sale-price';
 import { COUPON_EXCLUDED_PRODUCT_IDS, effectiveMaxPerOrder } from './order-limits';
 import type { CheckoutInput } from './validation';
+import { askNumerathumTrialDiscount } from './numerathum-trial-discount';
+import {
+  TRIAL_DISCOUNT_MESSAGES,
+  isTrialDiscountCode,
+  trialDiscountMinor,
+  trialDiscountRejection,
+} from './trial-discount';
 
 export type PricedLine = {
   productId: string;
@@ -240,6 +247,7 @@ async function applyDiscount(
     .where(and(eq(discountCodes.code, normalized), eq(discountCodes.isActive, true)))
     .limit(1);
 
+  if (!row && isTrialDiscountCode(normalized)) return applyTrialDiscount(normalized, lines, email);
   if (!row) throw new PricingError('El cupón no es válido.');
   if (row.expiresAt && row.expiresAt.getTime() < Date.now()) {
     throw new PricingError('El cupón expiró.');
@@ -286,4 +294,22 @@ async function applyDiscount(
   // Nunca descuenta más que su base (ni deja el total negativo).
   amountMinor = Math.min(amountMinor, baseMinor);
   return { code: normalized, amountMinor };
+}
+
+/**
+ * Código personal de la prueba de Numerathum: Numerathum dice si vale para este
+ * correo y la tienda descuenta el porcentaje solo al Oráculo 365.
+ */
+async function applyTrialDiscount(
+  code: string,
+  lines: PricedLine[],
+  email?: string | null,
+): Promise<{ code: string; amountMinor: number }> {
+  if (!email?.trim()) throw new PricingError(TRIAL_DISCOUNT_MESSAGES.needsEmail);
+  const answer = await askNumerathumTrialDiscount(code, email);
+  if (!answer) throw new PricingError(TRIAL_DISCOUNT_MESSAGES.unavailable);
+  if (!answer.valid) throw new PricingError(trialDiscountRejection(answer.reason));
+  const amountMinor = trialDiscountMinor(lines, answer.percent);
+  if (amountMinor === 0) throw new PricingError(TRIAL_DISCOUNT_MESSAGES.notInCart);
+  return { code, amountMinor };
 }

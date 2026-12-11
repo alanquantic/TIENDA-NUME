@@ -8,6 +8,7 @@ import { useToast } from '@/lib/toast-store';
 import { formatMoney, toMinor } from '@/lib/money';
 import { reportsForSlug, type ReportKey } from '@/lib/report-catalog';
 import { REGIMEN_FISCAL, USO_CFDI } from '@/lib/sat-catalog';
+import { analyticsCouponLabel } from '@/lib/trial-discount';
 
 type BillingInput = {
   rfc: string;
@@ -337,7 +338,7 @@ export function CheckoutForm({
       currency: inferCurrency(gaItems),
       value: itemsValue(gaItems),
       items: gaItems,
-      coupon: appliedCoupon?.code,
+      coupon: analyticsCouponLabel(appliedCoupon?.code),
     });
   }, [mounted, items, appliedCoupon]);
 
