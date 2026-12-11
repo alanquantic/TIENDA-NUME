@@ -1,10 +1,11 @@
 import { fromMinorToDecimalString, toMinor } from '../money';
 import {
-  initialProductJob, productPaidMinor, purchaseDate,
+  initialProductJob, itemPaidSharesMinor, purchaseDate,
   type MondayOrder, type MondayItem, type MondayPayload,
   type MondayJobOptions, type MondayJob, type MondayColumns,
 } from './shared';
 import { AGENDA_2027_PRODUCT_ID } from '../order-limits';
+import { bundleAgendaColors, bundleAgendaShareMinor, bundleFor } from '../agenda-bundles';
 export type { MondayJob, MondayColumns } from './shared';
 
 // El ID vive en order-limits (lo usa también el carrito, del lado cliente).
@@ -21,12 +22,18 @@ export function agendaItems(items: AgendaItem[], productId = AGENDA_2027_PRODUCT
   return items.filter((item) => item.productId === productId);
 }
 
+/** Paquete con agendas 2027 (2 agendas, 3 agendas, agenda + libro). */
+export function hasBundledAgendas(item: AgendaItem): boolean {
+  return (bundleFor(item.productId)?.agendas ?? 0) > 0;
+}
+
 export function initialAgendaJob(order: AgendaOrder, items: AgendaItem[], options: MondayJobOptions = {}): MondayJob | null {
   return initialProductJob(order, items, {
     productId: options.productId ?? AGENDA_2027_PRODUCT_ID,
     boardId: options.boardId ?? AGENDA_2027_BOARD_ID,
     groupId: options.groupId ?? AGENDA_2027_GROUP_ID,
     kind: 'agenda-2027', syncTestOrders: options.syncTestOrders,
+    alsoMatches: hasBundledAgendas,
   });
 }
 
@@ -42,7 +49,8 @@ export function buildAgenda2027Payload(order: AgendaOrder, items: AgendaItem[], 
   if (order.currency.toUpperCase() !== 'MXN') throw new Error('agenda-board-requires-mxn');
   const productId = options.productId ?? AGENDA_2027_PRODUCT_ID;
   const agendas = agendaItems(items, productId);
-  if (!agendas.length) throw new Error('order-has-no-agenda-2027');
+  const bundles = items.filter(hasBundledAgendas);
+  if (!agendas.length && !bundles.length) throw new Error('order-has-no-agenda-2027');
   let dark = 0;
   let light = 0;
   for (const item of agendas) {
@@ -52,6 +60,20 @@ export function buildAgenda2027Payload(order: AgendaOrder, items: AgendaItem[], 
     else if (color === 'amarilla') light += item.quantity;
     else throw new Error('unknown-agenda-color');
   }
+  // Paquetes: cada unidad trae sus agendas con los colores de la opción elegida.
+  for (const item of bundles) {
+    if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) throw new Error('invalid-agenda-quantity');
+    const colors = bundleAgendaColors(item.productId!, item.variantName);
+    dark += colors.morada * item.quantity;
+    light += colors.amarilla * item.quantity;
+  }
+  // Lo cobrado por las agendas: sueltas completas y, de cada paquete, su parte de agendas.
+  const shares = itemPaidSharesMinor(order, items);
+  const agendaPaidMinor = items.reduce((sum, item, index) => {
+    if (item.productId === productId) return sum + shares[index];
+    if (hasBundledAgendas(item)) return sum + bundleAgendaShareMinor(item.productId!, shares[index]);
+    return sum;
+  }, 0);
   const address = (order.shippingAddress ?? {}) as Record<string, unknown>;
   const country = text(address, 'country').toUpperCase() || 'MX';
   const postalCode = text(address, 'postalCode');
@@ -62,7 +84,7 @@ export function buildAgenda2027Payload(order: AgendaOrder, items: AgendaItem[], 
     forma_compra2: { index: 16 },
     text7: order.customerEmail,
     due_date: { date: purchaseDate(order.paidAt) },
-    numbers: fromMinorToDecimalString(productPaidMinor(order, items, productId)),
+    numbers: fromMinorToDecimalString(agendaPaidMinor),
     pago: fromMinorToDecimalString(toMinor(order.shippingAmount)),
     numbers9: dark + light,
     numbers_2: dark,

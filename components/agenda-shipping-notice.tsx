@@ -1,7 +1,8 @@
 import { AGENDA_2026_PRODUCT_ID, AGENDA_2027_PRODUCT_ID } from '@/lib/order-limits';
+import { bundleFor } from '@/lib/agenda-bundles';
 
 export function hasAgendaShippingNotice(productId: string) {
-  return productId === AGENDA_2026_PRODUCT_ID || productId === AGENDA_2027_PRODUCT_ID;
+  return productId === AGENDA_2026_PRODUCT_ID || productId === AGENDA_2027_PRODUCT_ID || !!bundleFor(productId);
 }
 
 export function AgendaShippingNotice() {
