@@ -12,7 +12,6 @@ export type { MondayJob, MondayColumns } from './shared';
 export { AGENDA_2027_PRODUCT_ID };
 export const AGENDA_2027_BOARD_ID = '18434858318';
 export const AGENDA_2027_GROUP_ID = 'new_group'; // PREVENTA
-export const AGENDA_2027_PDF_PRODUCT_ID = 'e8adb513-9e93-4fc0-b55d-ece91102dd7d';
 export const MONDAY_JOB_KEY = 'mondayAgenda2027';
 
 export type AgendaOrder = MondayOrder;
@@ -34,7 +33,7 @@ export function initialAgendaJob(order: AgendaOrder, items: AgendaItem[], option
     boardId: options.boardId ?? AGENDA_2027_BOARD_ID,
     groupId: options.groupId ?? AGENDA_2027_GROUP_ID,
     kind: 'agenda-2027', syncTestOrders: options.syncTestOrders,
-    alsoMatches: (item) => item.productId === AGENDA_2027_PDF_PRODUCT_ID || hasBundledAgendas(item),
+    alsoMatches: hasBundledAgendas,
   });
 }
 
@@ -51,14 +50,7 @@ export function buildAgenda2027Payload(order: AgendaOrder, items: AgendaItem[], 
   const productId = options.productId ?? AGENDA_2027_PRODUCT_ID;
   const agendas = agendaItems(items, productId);
   const bundles = items.filter(hasBundledAgendas);
-  const pdfs = agendaItems(items, AGENDA_2027_PDF_PRODUCT_ID);
-  const hasPhysicalAgendas = agendas.length > 0 || bundles.length > 0;
-  if (!hasPhysicalAgendas && !pdfs.length) throw new Error('order-has-no-agenda-2027');
-  let pdfQuantity = 0;
-  for (const item of pdfs) {
-    if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) throw new Error('invalid-agenda-quantity');
-    pdfQuantity += item.quantity;
-  }
+  if (!agendas.length && !bundles.length) throw new Error('order-has-no-agenda-2027');
   let dark = 0;
   let light = 0;
   for (const item of agendas) {
@@ -75,14 +67,14 @@ export function buildAgenda2027Payload(order: AgendaOrder, items: AgendaItem[], 
     dark += colors.morada * item.quantity;
     light += colors.amarilla * item.quantity;
   }
-  // Incluye los PDF y solo la parte de agendas de cada paquete.
+  // Lo cobrado por las agendas físicas, incluidas las de cada paquete.
   const shares = itemPaidSharesMinor(order, items);
   const agendaPaidMinor = items.reduce((sum, item, index) => {
-    if (item.productId === productId || item.productId === AGENDA_2027_PDF_PRODUCT_ID) return sum + shares[index];
+    if (item.productId === productId) return sum + shares[index];
     if (hasBundledAgendas(item)) return sum + bundleAgendaShareMinor(item.productId!, shares[index]);
     return sum;
   }, 0);
-  const address = (hasPhysicalAgendas ? order.shippingAddress ?? {} : {}) as Record<string, unknown>;
+  const address = (order.shippingAddress ?? {}) as Record<string, unknown>;
   const country = text(address, 'country').toUpperCase() || 'MX';
   const postalCode = text(address, 'postalCode');
   const neighborhood = text(address, 'neighborhood');
@@ -93,13 +85,10 @@ export function buildAgenda2027Payload(order: AgendaOrder, items: AgendaItem[], 
     text7: order.customerEmail,
     due_date: { date: purchaseDate(order.paidAt) },
     numbers: fromMinorToDecimalString(agendaPaidMinor),
-    // El tablero cuenta ejemplares físicos en CANTIDAD y en sus columnas de color.
-    ...(hasPhysicalAgendas ? {
-      pago: fromMinorToDecimalString(toMinor(order.shippingAmount)),
-      numbers9: dark + light,
-      numbers_2: dark,
-      numbers_3: light,
-    } : {}),
+    pago: fromMinorToDecimalString(toMinor(order.shippingAmount)),
+    numbers9: dark + light,
+    numbers_2: dark,
+    numbers_3: light,
     texto: order.number,
     // Explicitly empty; never mark a new purchase as shipped or delivered.
     status3: null,
@@ -124,9 +113,8 @@ export function buildAgenda2027Payload(order: AgendaOrder, items: AgendaItem[], 
   if (phone) columns.phone = { phone, countryShortName: country };
   if (order.provider === 'paypal') columns.estado = { index: 7 };
   // Mercado Pago offers several payment methods. Do not falsely label all as cards.
-  const customer = [order.customerFirstName, order.customerLastName].filter(Boolean).join(' ').trim() || order.customerEmail;
   return {
-    name: pdfQuantity ? `${customer} · Agenda PDF ×${pdfQuantity}` : customer,
+    name: [order.customerFirstName, order.customerLastName].filter(Boolean).join(' ').trim() || order.customerEmail,
     orderNumber: order.number,
     columns,
   };

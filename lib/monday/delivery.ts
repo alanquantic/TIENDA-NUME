@@ -1,4 +1,4 @@
-import { buildAgenda2027Payload } from './agenda-2027';
+import { agendaItems, buildAgenda2027Payload, hasBundledAgendas } from './agenda-2027';
 import { buildAgenda2026Payload } from './agenda-2026';
 import { buildNumerathumPayload, numerathumDestinationGroup, numerathumOrderReference, NUMERATHUM_ORDER_COLUMN } from './numerathum';
 import { buildLibroPayload } from './libro';
@@ -47,6 +47,13 @@ export async function deliverMondayOrder(orderId: string, store: MondayDeliveryS
   if (!claimed) return 'idle' as const;
   const { order, items, job } = claimed;
   try {
+    if (job.kind === 'agenda-2027' && !agendaItems(items, job.productId).length && !items.some(hasBundledAgendas)) {
+      await store.finish(orderId, job.claimId!, {
+        ...job, status: 'skipped', reason: 'no-physical-agenda-2027', error: undefined,
+        claimId: undefined, startedAt: undefined, nextAttemptAt: undefined,
+      });
+      return 'skipped' as const;
+    }
     const isNumerathum = job.kind === 'numerathum';
     const isArithmax = job.kind === 'arithmax';
     const isCourse = job.kind === 'course';
