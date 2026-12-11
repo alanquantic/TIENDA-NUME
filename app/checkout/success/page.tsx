@@ -140,7 +140,7 @@ export default async function SuccessPage() {
       : undefined;
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-16">
+    <div data-clarity-mask="true" className="mx-auto max-w-2xl px-4 py-16">
       {order && isPaid && purchaseItems.length > 0 ? (
         <PurchaseTracker
           transactionId={order.number ?? order.id}

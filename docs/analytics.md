@@ -4,7 +4,7 @@ Instrumentación GA4 completa del funnel de ecommerce, replicada en Meta Pixel.
 
 ## Estado actual
 
-- **Plataformas**: Google Analytics 4 y Meta Pixel (anuncios de Facebook/Instagram).
+- **Plataformas**: Google Analytics 4, Meta Pixel (anuncios de Facebook/Instagram) y Microsoft Clarity (grabaciones y mapas de calor).
 - **Measurement ID**: `G-HE7B57PCBV` (env `NEXT_PUBLIC_GA4_MEASUREMENT_ID`).
 - **Meta Pixel ID**: env `NEXT_PUBLIC_META_PIXEL_ID`. Sin la variable, el pixel no se carga.
 - **Consent Mode**: v2 activo. Estados por defecto `denied`. Cookie: `tienda_consent` (180 días).
@@ -75,6 +75,25 @@ momento; si rechaza o no contesta, Meta no recibe nada.
 
 **Verificar**: Administrador de eventos de Meta → el pixel → **Probar eventos**, o la
 extensión **Meta Pixel Helper** de Chrome (acepta el banner primero).
+
+## Microsoft Clarity
+
+Grabaciones de visitas y mapas de calor. Proyecto `zr4le2tzkf`, compartido con el
+sitio y Numerathum; la etiqueta `sitio = tienda` separa la tienda en el panel de
+Clarity. Código: `lib/analytics/clarity.ts` (reglas) y `components/analytics/clarity.tsx`.
+
+- Solo en `tienda.numerologia-cotidiana.com`. En vistas previas o local se prueba con
+  `localStorage.setItem('nume_clarity_prueba', '1')` (quitarlo al terminar).
+- Consentimiento: sin respuesta al aviso, sin cookies; si acepta, con cookies; si
+  rechaza, no se carga. El aviso avisa a Clarity al cambiar.
+- No se carga si la visita empieza en el panel (también en su ruta secreta), la
+  cuenta, el pago confirmado o cancelado, o un carrito recuperado; ni si la dirección
+  trae parámetros que no sean de campaña o `carrito` (Clarity guarda la dirección
+  completa). Los enlaces a la cuenta son `<a>` y el pago vuelve con redirección, así
+  que esas páginas siempre se deciden de nuevo.
+- Se graban ocultos (`data-clarity-mask`): datos de la persona, de los reportes,
+  dirección y factura en el pago; la cuenta, la confirmación y el panel.
+- Nunca se manda a Clarity nombre, correo ni ids de la persona (`identify` no se usa).
 
 ## Custom dimensions a registrar en GA4
 

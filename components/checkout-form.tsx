@@ -484,7 +484,8 @@ export function CheckoutForm({
       className="grid lg:grid-cols-3 gap-8 pb-24 lg:pb-0"
     >
       <div className="lg:col-span-2 space-y-8">
-        <section className="space-y-3">
+        {/* data-clarity-mask: Clarity graba la visita sin los datos de la persona. */}
+        <section data-clarity-mask="true" className="space-y-3">
           <h2 className="text-xl font-semibold">Tus datos</h2>
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col">
@@ -566,7 +567,7 @@ export function CheckoutForm({
         </section>
 
         {reportSections.length > 0 && (
-          <section className="space-y-4">
+          <section data-clarity-mask="true" className="space-y-4">
             <div>
               <h2 className="text-xl font-semibold">Datos para tus reportes</h2>
               <div className="mt-3 rounded-xl border-2 border-[hsl(var(--primary))] bg-[hsl(var(--primary-soft))] p-4">
@@ -673,7 +674,7 @@ export function CheckoutForm({
         )}
 
         {requiresShipping && (
-          <section className="space-y-3">
+          <section data-clarity-mask="true" className="space-y-3">
             <h2 className="text-xl font-semibold">Dirección de envío</h2>
             <div className="grid grid-cols-2 gap-3">
               <label className="flex min-w-0 flex-col">
@@ -865,7 +866,7 @@ export function CheckoutForm({
           {couponError && <p className="text-sm text-red-500">{couponError}</p>}
         </section>
 
-        <section className="space-y-3">
+        <section data-clarity-mask="true" className="space-y-3">
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
