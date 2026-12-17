@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildPurchasePayload, orderOriginOf, type OrderLike } from '../lib/external-purchase';
+import { actorForPayload, buildPurchasePayload, orderOriginOf, type OrderLike } from '../lib/external-purchase';
 import { OfficeOrderError, officeAmounts, officeOrderSchema } from '../lib/office/order-input';
 import { officeSystemFor, officeUrl } from '../lib/office/systems';
 import { buildReportMetas } from '../lib/report-metas';
@@ -117,6 +117,14 @@ describe('payload con origen', () => {
     assert.equal(payload.order.origin, 'office');
     assert.deepEqual(payload.order.createdBy, createdBy);
     assert.equal(payload.triggeredBy[0].access?.planCode, 'arithmax-1-ano');
+  });
+
+  it('admin sin nombre: se manda su correo, nunca null (los receptores responden 400)', () => {
+    const actor = { id: 'admin-1', email: 'admin@example.test', name: null };
+    const named = { ...actor, name: 'admin@example.test' };
+    assert.deepEqual(actorForPayload(actor), named);
+    assert.deepEqual(actorForPayload({ ...actor, name: '  ' }), named);
+    assert.deepEqual(orderOriginOf({ origin: 'office', createdBy: actor }).createdBy, named);
   });
 
   it('metadata ajena no se toma como oficina', () => {
