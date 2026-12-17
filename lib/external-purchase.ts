@@ -128,6 +128,15 @@ export type PurchaseOrder = {
 export type OrderOrigin = 'online' | 'office';
 export type OrderActor = { id: string; email: string; name: string | null };
 
+/**
+ * Admin tal como se manda a los sistemas externos. Los tres exigen `name` como
+ * texto (con null responden 400 invalid_payload), y hay admins sin nombre en su
+ * perfil: en ese caso va su correo.
+ */
+export function actorForPayload(actor: OrderActor): OrderActor & { name: string } {
+  return { id: actor.id, email: actor.email, name: actor.name?.trim() || actor.email };
+}
+
 export type ExternalPurchasePayload = {
   event: typeof EXTERNAL_EVENT;
   kind: ExternalHookKind;
@@ -181,7 +190,7 @@ export function orderOriginOf(metadata: unknown): { origin: OrderOrigin; created
     origin: 'office',
     createdBy:
       by && typeof by.id === 'string' && typeof by.email === 'string'
-        ? { id: by.id, email: by.email, name: by.name ?? null }
+        ? actorForPayload({ id: by.id, email: by.email, name: by.name ?? null })
         : null,
   };
 }
