@@ -1,7 +1,7 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { postSignedJson, type SignedPostResult } from '../external-hooks';
-import type { OrderActor } from '../external-purchase';
+import { actorForPayload, type OrderActor } from '../external-purchase';
 import { OFFICE_SYSTEM_KIND, officeUrl, type OfficeSystem } from './systems';
 
 /**
@@ -45,6 +45,6 @@ export function lookupAccount(system: OfficeSystem, email: string) {
 export function resendAccess(system: OfficeSystem, email: string, requestedBy: OrderActor) {
   return callAccess(system, 'resend-access', {
     email: email.trim().toLowerCase(),
-    requestedBy,
+    requestedBy: actorForPayload(requestedBy),
   });
 }
