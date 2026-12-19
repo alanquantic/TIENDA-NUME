@@ -7,6 +7,7 @@ import { itemsForOrders } from '@/lib/admin/order-items';
 import { ITEM_KIND_LABEL, isTestOrder } from '@/lib/admin/order-kinds';
 import { orderConditions } from '@/lib/admin/order-query';
 import { orderExportStatusLabel } from '@/lib/admin/order-status-label';
+import { visibleVariantName } from '@/lib/variant-name';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -67,7 +68,7 @@ export async function GET(req: Request) {
       o.totalAmount,
       [...new Set(items.map((i) => ITEM_KIND_LABEL[i.kind]))].join(' | '),
       [...new Set(items.map((i) => i.categoryName ?? 'Sin categoría'))].join(' | '),
-      items.map((i) => `${i.name}${i.variantName ? ` (${i.variantName})` : ''} x${i.quantity}`).join(' | '),
+      items.map((i) => `${i.name}${visibleVariantName(i.variantName) ? ` (${visibleVariantName(i.variantName)})` : ''} x${i.quantity}`).join(' | '),
     ].map(csvCell).join(','));
   }
 
