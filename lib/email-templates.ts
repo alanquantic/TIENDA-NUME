@@ -1,6 +1,6 @@
 import { config } from './config';
 import { formatDecimal } from './money';
-import { GIFT_CODE_EXPIRES_LABEL, isGiftCode, type GiftCardLinks } from './gift-code';
+import { GIFT_CODE_EXPIRES_LABEL, isGiftCode, maskGiftCode, type GiftCardLinks } from './gift-code';
 import { isGiftBalanceCode, type GiftBalanceCard } from './gift-balance';
 import { POSTAL_NAVIDAD_URL, isPostalNavidadActive } from './navidad';
 
@@ -111,8 +111,26 @@ export type OrderNotificationEmailData = OrderEmailData & {
 export type OrderHeldEmailData = OrderNotificationEmailData & {
   /** Id del pago en la pasarela, para reembolsarlo. */
   paymentId: string | null;
-  /** El pago llegó cuando el pedido ya estaba cancelado. */
-  latePayment: boolean;
+  /** Por qué se retuvo (`paymentHoldReasonText`, con el código ya enmascarado). */
+  reasonText: string;
+  /** Retenido por pago tardío (y no por la tarjeta de regalo). */
+  latePaymentReason: boolean;
+};
+
+/** Aviso interno: tarjetas de regalo desactivadas por un reembolso o contracargo. */
+export type GiftRevocationEmailData = {
+  number: string;
+  customerName: string;
+  customerEmail: string;
+  currency: string;
+  adminUrl: string;
+  /** Estado del pago en Mercado Pago: refunded, charged_back o in_mediation. */
+  paymentStatus: string;
+  paymentId: string;
+  /** Códigos (completos: aquí se enmascaran) que se desactivaron. */
+  deactivated: { code: string; amount: string | null }[];
+  /** Códigos que ya se habían gastado, con el pedido que los usó. */
+  spent: { code: string; orderNumber: string; amount: string }[];
 };
 
 export type ReportReadyEmailData = {
@@ -192,7 +210,9 @@ function layout(opts: {
 </html>`;
 }
 
-function itemsTable(data: OrderEmailData): string {
+/** `maskCodes`: avisos internos, donde el código de una tarjeta de regalo va enmascarado. */
+function itemsTable(data: OrderEmailData, opts: { maskCodes?: boolean } = {}): string {
+  const codeLabel = (code: string) => esc(opts.maskCodes ? maskGiftCode(code) : code);
   const rows = data.items
     .map(
       (item) => `
@@ -218,9 +238,9 @@ function itemsTable(data: OrderEmailData): string {
     parseFloat(data.discountAmount) > 0
       ? totalRow(
           isGiftCode(data.discountCode)
-            ? `Tarjeta de regalo (${esc(data.discountCode!)})`
+            ? `Tarjeta de regalo (${codeLabel(data.discountCode!)})`
             : isGiftBalanceCode(data.discountCode)
-              ? `Saldo de tarjeta de regalo (${esc(data.discountCode!)})`
+              ? `Saldo de tarjeta de regalo (${codeLabel(data.discountCode!)})`
               : `Descuento${data.discountCode ? ` (${esc(data.discountCode)})` : ''}`,
           `- ${money(data.discountAmount, data.currency)}`,
           false,
@@ -678,7 +698,7 @@ export function renderOrderNotification(
     ${customerBlock(data)}
     <ul style="margin:14px 0 0;padding-left:18px;font-size:14px;color:${BRAND.text};">${facts}</ul>
     <div style="height:1px;background:${BRAND.border};margin:18px 0;"></div>
-    ${itemsTable(data)}
+    ${itemsTable(data, { maskCodes: true })}
     ${addressBlock(data.shippingAddress)}
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 4px;">
       <tr><td><a href="${data.adminUrl}" style="display:inline-block;background-color:${BRAND.purple};background-image:none;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:11px 20px;border-radius:10px;">Ver pedido en el admin</a></td></tr>
@@ -704,10 +724,7 @@ export function renderOrderNotification(
 export function renderOrderHeldNotification(data: OrderHeldEmailData): { subject: string; html: string } {
   const total = money(data.totalAmount, data.currency);
   const who = data.customerName || data.customerEmail;
-  const card = isGiftBalanceCode(data.discountCode) ? 'tarjeta de saldo' : 'tarjeta de regalo';
-  const reason = data.latePayment
-    ? `El pago llegó cuando el pedido ya estaba cancelado y la ${card} con que se pagó (${esc(data.discountCode ?? '')}) ya se había usado en otro pedido, o se desactivó o venció.`
-    : `La ${card} con que se pagó (${esc(data.discountCode ?? '')}) ya se había usado en otro pedido, o se desactivó o venció, cuando se confirmó el pago.`;
+  const reason = esc(data.reasonText);
 
   const body = `
     ${
@@ -722,7 +739,7 @@ export function renderOrderHeldNotification(data: OrderHeldEmailData): { subject
     <p style="margin:0 0 14px;"><strong>Qué hacer:</strong> reembolsar lo cobrado desde ${esc(PROVIDER_LABEL[data.provider] ?? data.provider)}${data.paymentId ? ` (pago <strong>${esc(data.paymentId)}</strong>)` : ''} o entregar a mano (por ejemplo, con una venta de oficina en cortesía) y avisarle al cliente.</p>
     ${customerBlock(data)}
     <div style="height:1px;background:${BRAND.border};margin:18px 0;"></div>
-    ${itemsTable(data)}
+    ${itemsTable(data, { maskCodes: true })}
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 4px;">
       <tr><td><a href="${data.adminUrl}" style="display:inline-block;background-color:${BRAND.purple};background-image:none;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:11px 20px;border-radius:10px;">Ver pedido en el admin</a></td></tr>
     </table>
@@ -731,8 +748,63 @@ export function renderOrderHeldNotification(data: OrderHeldEmailData): { subject
   return {
     subject: `${data.isTest ? '[PRUEBA] ' : ''}Pedido retenido ${data.number} · cobrado ${total} sin entregar · ${who}`,
     html: layout({
-      preheader: `Se cobró ${total} pero la ${card} ya no estaba libre: revisar`,
+      preheader: data.latePaymentReason
+        ? `Se cobró ${total} más de una semana después de cancelado el pedido: revisar`
+        : `Se cobró ${total} pero la tarjeta de regalo ya no estaba libre: revisar`,
       heading: 'Pedido cobrado y retenido',
+      accent: BRAND.red,
+      body,
+      footer: 'Aviso interno. Si respondes a este correo, la respuesta le llega al cliente.',
+    }),
+  };
+}
+
+const REVOKE_STATUS_LABEL: Record<string, string> = {
+  refunded: 'se reembolsó',
+  charged_back: 'tuvo un contracargo',
+  in_mediation: 'entró en disputa (mediación)',
+};
+
+/**
+ * Aviso interno: el pago de un pedido que emitió tarjetas de regalo se
+ * reembolsó o se disputó, y se desactivaron sus códigos sin usar. Los códigos
+ * van enmascarados.
+ */
+export function renderGiftRevocationNotification(data: GiftRevocationEmailData): { subject: string; html: string } {
+  const status = REVOKE_STATUS_LABEL[data.paymentStatus] ?? `cambió a ${data.paymentStatus}`;
+  const row = (left: string, right: string) =>
+    `<tr><td style="padding:6px 0;border-bottom:1px solid ${BRAND.border};font-size:14px;font-family:monospace;">${left}</td><td align="right" style="padding:6px 0;border-bottom:1px solid ${BRAND.border};font-size:14px;">${right}</td></tr>`;
+  const deactivated = data.deactivated.length
+    ? `<p style="margin:16px 0 4px;"><strong>Se desactivaron (${data.deactivated.length}):</strong></p>
+       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${data.deactivated
+         .map((entry) => row(esc(maskGiftCode(entry.code)), entry.amount ? money(entry.amount, data.currency) : 'Agenda 2027'))
+         .join('')}</table>`
+    : `<p style="margin:16px 0 4px;">No quedaba ningún código sin usar que desactivar.</p>`;
+  const spent = data.spent.length
+    ? `<p style="margin:16px 0 4px;"><strong>Ya se habían gastado (${data.spent.length}):</strong></p>
+       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${data.spent
+         .map((entry) => row(esc(maskGiftCode(entry.code)), `${money(entry.amount, data.currency)} en ${esc(entry.orderNumber)}`))
+         .join('')}</table>
+       <p style="margin:8px 0 0;font-size:13px;color:${BRAND.muted};">Lo ya gastado no se puede desactivar: revisa esos pedidos si hace falta.</p>`
+    : '';
+
+  const body = `
+    <p style="margin:0 0 14px;padding:12px 14px;background:#fef2f2;border-left:3px solid ${BRAND.red};border-radius:6px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+      <strong>El pago del pedido ${esc(data.number)} ${status}</strong> (pago ${esc(data.paymentId)}). Ese pedido emitió tarjetas de regalo: se desactivaron las que no se habían usado, incluidos los remanentes de saldo que salieron de ellas.
+    </p>
+    <p style="margin:0 0 4px;">Cliente: ${esc(data.customerName || data.customerEmail)} · ${esc(data.customerEmail)}</p>
+    ${deactivated}
+    ${spent}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 4px;">
+      <tr><td><a href="${data.adminUrl}" style="display:inline-block;background-color:${BRAND.purple};background-image:none;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:11px 20px;border-radius:10px;">Ver pedido en el admin</a></td></tr>
+    </table>
+  `;
+
+  return {
+    subject: `Tarjetas de regalo desactivadas · pedido ${data.number} ${status}`,
+    html: layout({
+      preheader: `${data.deactivated.length} desactivadas, ${data.spent.length} ya gastadas`,
+      heading: 'Tarjetas de regalo desactivadas',
       accent: BRAND.red,
       body,
       footer: 'Aviso interno. Si respondes a este correo, la respuesta le llega al cliente.',

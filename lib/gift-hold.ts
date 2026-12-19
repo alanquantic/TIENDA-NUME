@@ -10,18 +10,19 @@
  * - Si el pedido se cancela (cron de abandonados, falla al iniciar el pago,
  *   canje en $0 que no se completó), el apartado se devuelve una sola vez y la
  *   marca se borra en la misma transacción.
- * - Si un pago llega tarde, cuando el apartado ya se devolvió, se intenta
- *   apartar de nuevo. Si el código ya no está libre, el pedido NO se entrega:
- *   queda retenido (`metadata.paymentHold`, estado `cancelled`) para que el
- *   equipo reembolse lo cobrado o lo entregue a mano.
+ * - Si se paga un pedido que ya no tiene el apartado (pago tardío, o el cliente
+ *   reintentó con otro pedido), se intenta consumir de nuevo. Un pago gana
+ *   contra un apartado sin pagar. Si la tarjeta la usó un pedido pagado, o se
+ *   desactivó o venció, el pedido NO se entrega: queda retenido
+ *   (ver `lib/payment-hold.ts`).
  *
  * Mismo cliente, segundo intento: si el código lo tiene apartado otro pedido
- * pendiente del MISMO correo (volvió del pago y lo intentó de nuevo), el
- * apartado pasa al pedido nuevo en lugar de rechazarlo. Si el pedido anterior
- * se pagara después, entraría como pago tardío y quedaría retenido.
+ * pendiente del MISMO correo, el apartado pasa al pedido nuevo en lugar de
+ * rechazarlo. Cada traspaso queda anotado en los dos pedidos
+ * (`metadata.giftHoldTransfers`).
  */
 
-import { and, eq, gt, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { discountCodes, orders, type Order } from './db/schema';
 import {
   GIFT_CODE_MESSAGES,
@@ -32,6 +33,12 @@ import {
   type GiftCodeProblem,
 } from './gift-code';
 import { GIFT_BALANCE_MESSAGES, isGiftBalanceCode, normalizeGiftBalanceCode } from './gift-balance';
+import {
+  holdOrderForReview,
+  latePaymentPastGrace,
+  type GiftCodeProblemAtPayment,
+  type OrderRef,
+} from './payment-hold';
 
 /** Transacción de Drizzle (solo el tipo: este módulo no abre la conexión). */
 export type Tx = Parameters<Parameters<(typeof import('./db'))['db']['transaction']>[0]>[0];
@@ -67,41 +74,44 @@ export function withoutGiftCodeHold(metadata: unknown): Record<string, unknown> 
   return rest;
 }
 
-/**
- * Pedido cobrado que NO se entregó: el código de regalo con que se pagó ya no
- * estaba libre al confirmarse el pago. Vive en `orders.metadata.paymentHold`
- * con el pedido en `cancelled` (así no cuenta como venta ni lo toca ningún
- * proceso de entrega) hasta que el equipo reembolse o entregue a mano.
- */
-export type PaymentHold = {
-  reason: 'gift-code-unavailable';
-  code: string;
-  /** Id del pago en la pasarela, para reembolsarlo. */
-  paymentId: string | null;
-  amount: string;
-  at: string;
-  /** El pago llegó cuando el pedido ya estaba cancelado. */
-  late: boolean;
-};
-
-export function paymentHoldOf(metadata: unknown): PaymentHold | null {
-  const hold = (metadata as { paymentHold?: unknown } | null)?.paymentHold as Partial<PaymentHold> | undefined;
-  return hold && hold.reason === 'gift-code-unavailable' && typeof hold.code === 'string' && typeof hold.at === 'string'
-    ? {
-        reason: hold.reason,
-        code: hold.code,
-        paymentId: typeof hold.paymentId === 'string' ? hold.paymentId : null,
-        amount: typeof hold.amount === 'string' ? hold.amount : '0.00',
-        at: hold.at,
-        late: hold.late === true,
-      }
-    : null;
-}
-
 export const GIFT_HOLD_MESSAGES = {
   held:
-    'Esta tarjeta de regalo está apartada en otro pedido que todavía no se paga. Si ese pedido es tuyo, escribe el mismo correo y vuelve a aplicarla. Si no se paga, se libera sola en una hora (o al vencer la ficha, si se eligió pagar en efectivo o por transferencia).',
+    'Esta tarjeta de regalo está apartada en otro pedido que todavía no se paga. Si ese pedido es tuyo, escribe el mismo correo y vuelve a aplicarla. Si no se paga, se libera sola en una o dos horas; si se eligió pagar en OXXO o por transferencia, hasta dos días después de que venza la ficha.',
 } as const;
+
+/**
+ * Traspaso de un apartado entre dos pedidos, guardado en los dos
+ * (`metadata.giftHoldTransfers`):
+ * - `retry`: el mismo cliente volvió a intentar la compra con otro pedido.
+ * - `paid-first`: se pagó un pedido que había perdido el apartado, y se lo
+ *   quitó al pedido que lo tenía y seguía sin pagar.
+ */
+export type GiftHoldTransfer = {
+  code: string;
+  at: string;
+  reason: 'retry' | 'paid-first';
+  from: OrderRef;
+  to: OrderRef;
+};
+
+export function giftHoldTransfersOf(metadata: unknown): GiftHoldTransfer[] {
+  const list = (metadata as { giftHoldTransfers?: unknown } | null)?.giftHoldTransfers;
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (entry): entry is GiftHoldTransfer =>
+      !!entry &&
+      typeof entry === 'object' &&
+      typeof (entry as GiftHoldTransfer).code === 'string' &&
+      typeof (entry as GiftHoldTransfer).from?.id === 'string' &&
+      typeof (entry as GiftHoldTransfer).to?.id === 'string',
+  );
+}
+
+/** Metadata con el traspaso agregado a su lista. */
+export function withGiftHoldTransfer(metadata: unknown, transfer: GiftHoldTransfer): Record<string, unknown> {
+  const base = (metadata ?? {}) as Record<string, unknown>;
+  return { ...base, giftHoldTransfers: [...giftHoldTransfersOf(base), transfer] };
+}
 
 /** Por qué no se pudo usar un código al crear el pedido. */
 export function giftHoldUnavailableMessage(code: string, heldElsewhere: boolean): string {
@@ -145,19 +155,6 @@ export function giftCodeSettlement(order: {
   return hold && hold.code === normalizeHoldableCode(order.discountCode) ? 'reserved' : 'consume';
 }
 
-/**
- * Si un aviso de pago debe procesar el pedido: los pendientes siempre; un
- * cancelado solo con un pago confirmado (llegó tarde) y si no quedó ya
- * retenido por un aviso anterior.
- */
-export function acceptsPayment(
-  order: { status: string; metadata: unknown },
-  opts: { latePayment?: boolean } = {},
-): boolean {
-  if (order.status === 'pending') return true;
-  return order.status === 'cancelled' && opts.latePayment === true && !paymentHoldOf(order.metadata);
-}
-
 // ───────────────────────────────────────────────────────────────
 // Base de datos (dentro de una transacción)
 // ───────────────────────────────────────────────────────────────
@@ -187,32 +184,43 @@ export async function consumeGiftCode(
   return row ?? null;
 }
 
-/** Saldo y vencimiento de un código (ya consumido), para emitir su remanente. */
-export async function giftCodeRow(
-  tx: Tx,
-  code: string,
-): Promise<{ value: string; expiresAt: Date | null } | null> {
+/** Fila de un código: saldo, vencimiento y si sigue activo. */
+export type GiftCodeInfo = { value: string; expiresAt: Date | null; isActive: boolean };
+
+export async function giftCodeRow(tx: Tx, code: string): Promise<GiftCodeInfo | null> {
   const [row] = await tx
-    .select({ value: discountCodes.value, expiresAt: discountCodes.expiresAt })
+    .select({ value: discountCodes.value, expiresAt: discountCodes.expiresAt, isActive: discountCodes.isActive })
     .from(discountCodes)
     .where(eq(discountCodes.code, code))
     .limit(1);
   return row ?? null;
 }
 
-/** Pedido pendiente que tiene apartado el código (y su correo). */
+function expired(row: { expiresAt: Date | null }, now: Date): boolean {
+  return !!row.expiresAt && row.expiresAt.getTime() <= now.getTime();
+}
+
+export type PendingHolder = { id: string; number: string; customerEmail: string; metadata: unknown };
+
+/** Pedido pendiente (sin pagar) que tiene apartado el código. */
 export async function pendingHolderOf(
   tx: Pick<Tx, 'select'>,
   code: string,
-  opts: { lock?: boolean } = {},
-): Promise<{ id: string; customerEmail: string; metadata: unknown } | null> {
+  opts: { lock?: boolean; excludeOrderId?: string } = {},
+): Promise<PendingHolder | null> {
   const query = tx
-    .select({ id: orders.id, customerEmail: orders.customerEmail, metadata: orders.metadata })
+    .select({
+      id: orders.id,
+      number: orders.number,
+      customerEmail: orders.customerEmail,
+      metadata: orders.metadata,
+    })
     .from(orders)
     .where(
       and(
         eq(orders.status, 'pending'),
         sql`${orders.metadata}->'giftCodeHold'->>'code' = ${code}`,
+        opts.excludeOrderId ? ne(orders.id, opts.excludeOrderId) : undefined,
       ),
     )
     .limit(1);
@@ -220,26 +228,63 @@ export async function pendingHolderOf(
   return row ?? null;
 }
 
+/** Estados de un pedido que sí gastó su código (se pagó; después pudo reembolsarse). */
+export const SPENT_ORDER_STATUSES = ['paid', 'fulfilled', 'partially_refunded', 'refunded'] as const;
+
+/** Pedido pagado que usó el código (para enlazarlo como rival o seguir la cadena del saldo). */
+export async function paidOrderUsing(
+  tx: Pick<Tx, 'select'>,
+  code: string,
+  excludeOrderId?: string,
+): Promise<{ id: string; number: string; discountAmount: string; metadata: unknown } | null> {
+  const [row] = await tx
+    .select({
+      id: orders.id,
+      number: orders.number,
+      discountAmount: orders.discountAmount,
+      metadata: orders.metadata,
+    })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.discountCode, code),
+        inArray(orders.status, [...SPENT_ORDER_STATUSES]),
+        excludeOrderId ? ne(orders.id, excludeOrderId) : undefined,
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
 function sameEmail(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
+/** Le quita el apartado a un pedido pendiente y deja anotado a dónde pasó. */
+async function moveHoldAway(tx: Tx, holder: PendingHolder, transfer: GiftHoldTransfer, now: Date): Promise<void> {
+  await tx
+    .update(orders)
+    .set({ metadata: withGiftHoldTransfer(withoutGiftCodeHold(holder.metadata), transfer), updatedAt: now })
+    .where(eq(orders.id, holder.id));
+}
+
 export type CheckoutHold =
-  | { status: 'held'; hold: GiftCodeHold; transferredFrom: string | null }
+  | { status: 'held'; hold: GiftCodeHold; transfer: GiftHoldTransfer | null }
   | { status: 'unavailable'; heldElsewhere: boolean };
 
 /**
- * Aparta el código para un pedido que se está creando (llamar en la misma
- * transacción que inserta el pedido y guardar `hold` en su metadata).
+ * Aparta el código para un pedido que se está creando. Llamar en la misma
+ * transacción que inserta el pedido y guardar `hold` (y `transfer`, si lo hay)
+ * en su metadata.
  */
 export async function holdGiftCodeForCheckout(
   tx: Tx,
-  input: { code: string; email: string; now?: Date },
+  input: { code: string; email: string; order: OrderRef; now?: Date },
 ): Promise<CheckoutHold> {
   const now = input.now ?? new Date();
   const code = normalizeHoldableCode(input.code);
   const hold = { code, heldAt: now.toISOString() };
-  if (await consumeGiftCode(tx, code, now)) return { status: 'held', hold, transferredFrom: null };
+  if (await consumeGiftCode(tx, code, now)) return { status: 'held', hold, transfer: null };
 
   const holder = await pendingHolderOf(tx, code, { lock: true });
   if (!holder) return { status: 'unavailable', heldElsewhere: false };
@@ -247,19 +292,17 @@ export async function holdGiftCodeForCheckout(
 
   // El mismo cliente lo intenta de nuevo: el apartado pasa al pedido nuevo
   // (sin consumir otra vez), siempre que el código siga activo y vigente.
-  const [row] = await tx
-    .select({ isActive: discountCodes.isActive, expiresAt: discountCodes.expiresAt })
-    .from(discountCodes)
-    .where(eq(discountCodes.code, code))
-    .limit(1);
-  if (!row?.isActive || (row.expiresAt && row.expiresAt.getTime() <= now.getTime())) {
-    return { status: 'unavailable', heldElsewhere: false };
-  }
-  await tx
-    .update(orders)
-    .set({ metadata: withoutGiftCodeHold(holder.metadata), updatedAt: now })
-    .where(eq(orders.id, holder.id));
-  return { status: 'held', hold, transferredFrom: holder.id };
+  const row = await giftCodeRow(tx, code);
+  if (!row?.isActive || expired(row, now)) return { status: 'unavailable', heldElsewhere: false };
+  const transfer: GiftHoldTransfer = {
+    code,
+    at: now.toISOString(),
+    reason: 'retry',
+    from: { id: holder.id, number: holder.number },
+    to: input.order,
+  };
+  await moveHoldAway(tx, holder, transfer, now);
+  return { status: 'held', hold, transfer };
 }
 
 /**
@@ -309,53 +352,34 @@ export async function cancelPendingOrder(database: TxRunner, orderId: string, no
   });
 }
 
-/**
- * Deja retenido un pedido cobrado cuyo código de regalo ya no estaba libre:
- * queda `cancelled` con `metadata.paymentHold` y el id del pago, sin entregar
- * nada. El equipo decide si reembolsa o entrega a mano.
- */
-export async function holdOrderForReview(
-  tx: Tx,
-  order: Order,
-  input: { paymentId?: string | null; now?: Date },
-): Promise<Order> {
-  const now = input.now ?? new Date();
-  const paymentHold: PaymentHold = {
-    reason: 'gift-code-unavailable',
-    code: order.discountCode ?? '',
-    paymentId: input.paymentId ?? order.externalPaymentIntentId ?? null,
-    amount: order.totalAmount,
-    at: now.toISOString(),
-    late: order.status === 'cancelled',
-  };
-  const [held] = await tx
-    .update(orders)
-    .set({
-      status: 'cancelled',
-      cancelledAt: order.cancelledAt ?? now,
-      externalPaymentIntentId: paymentHold.paymentId,
-      updatedAt: now,
-      metadata: { ...withoutGiftCodeHold(order.metadata), paymentHold },
-    })
-    .where(eq(orders.id, order.id))
-    .returning();
-  return held ?? order;
-}
-
 export type GiftPaymentOutcome =
-  /** Se entrega. `code`/`row`: la tarjeta de regalo usada (para el remanente del saldo). */
-  | { kind: 'deliver'; code: string | null; row: { value: string; expiresAt: Date | null } | null }
-  /** Cobrado y retenido: la tarjeta ya no estaba libre. */
+  /**
+   * Se entrega. `code`/`row`: la tarjeta de regalo usada (para el remanente
+   * del saldo). `transfer`: el apartado que se le quitó a un pedido sin pagar.
+   */
+  | {
+      kind: 'deliver';
+      code: string | null;
+      row: { value: string; expiresAt: Date | null } | null;
+      transfer: GiftHoldTransfer | null;
+    }
+  /** Cobrado y retenido para revisión. */
   | { kind: 'held'; order: Order };
 
 /**
- * Resuelve la tarjeta de regalo de un pedido al confirmarse su pago (dentro de
- * la transacción de `fulfillOrder`, con el pedido bloqueado):
- * - apartada al crear el pedido → se entrega sin volver a consumirla;
- * - pedido viejo sin apartado, o pago tardío de un pedido cancelado → se
- *   consume ahora si sigue libre;
- * - si ya no está libre: un canje en $0 lanza `GiftCodeAlreadyRedeemedError`
- *   (el checkout cancela y responde 409); con cobro, el pedido queda retenido.
+ * Decide, al confirmarse el pago de un pedido (dentro de la transacción de
+ * `fulfillOrder`, con el pedido bloqueado), si se entrega o queda retenido:
+ *
+ * - Pago tardío de un pedido cancelado hace más de 7 días → retenido.
+ * - Tarjeta apartada al crear el pedido → se entrega sin volver a consumirla,
+ *   salvo que la hayan desactivado (por ejemplo, se reembolsó su compra).
+ * - Pedido viejo sin apartado, o pago tardío cuyo apartado se devolvió → se
+ *   consume ahora si sigue libre. Si no:
+ *   - la tiene apartada un pedido que sigue sin pagar → el pago gana: se le
+ *     quita el apartado y este pedido se entrega (el uso ya estaba contado);
+ *   - la usó un pedido pagado, o se desactivó o venció → retenido;
+ *   - un canje en $0 lanza `GiftCodeAlreadyRedeemedError` (el checkout
+ *     cancela y responde 409).
  */
 export async function settleGiftCodeOnPayment(
   tx: Tx,
@@ -363,15 +387,67 @@ export async function settleGiftCodeOnPayment(
   input: { paymentId?: string | null; now?: Date } = {},
 ): Promise<GiftPaymentOutcome> {
   const now = input.now ?? new Date();
-  const settlement = giftCodeSettlement(order);
-  if (settlement === 'none') return { kind: 'deliver', code: null, row: null };
-  const code = normalizeHoldableCode(order.discountCode!);
-  if (settlement === 'reserved') return { kind: 'deliver', code, row: await giftCodeRow(tx, code) };
+  const hold = async (
+    extra: { code?: string | null; codeProblem?: GiftCodeProblemAtPayment; rivalOrder?: OrderRef | null } & {
+      reason?: 'gift-code-unavailable' | 'late-payment';
+    },
+  ): Promise<GiftPaymentOutcome> => {
+    // El apartado que tuviera el pedido se devuelve antes de retenerlo.
+    await releaseGiftHold(tx, order.id);
+    const [fresh] = await tx.select().from(orders).where(eq(orders.id, order.id)).limit(1);
+    return {
+      kind: 'held',
+      order: await holdOrderForReview(tx, fresh ?? order, {
+        reason: extra.reason ?? 'gift-code-unavailable',
+        paymentId: input.paymentId,
+        now,
+        code: extra.code ?? null,
+        codeProblem: extra.codeProblem ?? null,
+        rivalOrder: extra.rivalOrder ?? null,
+      }),
+    };
+  };
 
-  const row = await consumeGiftCode(tx, code, now);
-  if (row) return { kind: 'deliver', code, row };
+  if (latePaymentPastGrace(order, now)) {
+    return hold({ reason: 'late-payment', code: isHoldableCode(order.discountCode) ? normalizeHoldableCode(order.discountCode) : null });
+  }
+
+  const settlement = giftCodeSettlement(order);
+  if (settlement === 'none') return { kind: 'deliver', code: null, row: null, transfer: null };
+  const code = normalizeHoldableCode(order.discountCode!);
+
+  if (settlement === 'reserved') {
+    const row = await giftCodeRow(tx, code);
+    if (!row?.isActive) return hold({ code, codeProblem: 'inactive' });
+    return { kind: 'deliver', code, row, transfer: null };
+  }
+
+  const consumed = await consumeGiftCode(tx, code, now);
+  if (consumed) return { kind: 'deliver', code, row: consumed, transfer: null };
+
   if (order.status === 'pending' && Number(order.totalAmount) === 0) {
     throw new GiftCodeAlreadyRedeemedError(giftHoldUnavailableMessage(code, false));
   }
-  return { kind: 'held', order: await holdOrderForReview(tx, order, { paymentId: input.paymentId, now }) };
+
+  const row = await giftCodeRow(tx, code);
+  if (!row?.isActive) return hold({ code, codeProblem: 'inactive' });
+  if (expired(row, now)) return hold({ code, codeProblem: 'expired' });
+
+  // Un pago gana contra un apartado sin pagar: el uso ya está contado, solo
+  // cambia de pedido.
+  const holder = await pendingHolderOf(tx, code, { lock: true, excludeOrderId: order.id });
+  if (holder) {
+    const transfer: GiftHoldTransfer = {
+      code,
+      at: now.toISOString(),
+      reason: 'paid-first',
+      from: { id: holder.id, number: holder.number },
+      to: { id: order.id, number: order.number },
+    };
+    await moveHoldAway(tx, holder, transfer, now);
+    return { kind: 'deliver', code, row, transfer };
+  }
+
+  const rival = await paidOrderUsing(tx, code, order.id);
+  return hold({ code, codeProblem: 'used', rivalOrder: rival ? { id: rival.id, number: rival.number } : null });
 }

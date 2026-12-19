@@ -9,7 +9,9 @@ import {
   giftBalanceExpiresAt,
   giftBalanceForPaidMinor,
   giftBalanceOfRow,
+  giftBalanceRemainderExpiresAt,
   giftBalanceRemainderMinor,
+  giftBalanceRemainderOf,
   type IssuedGiftBalance,
 } from './gift-balance';
 import type { Tx } from './gift-hold';
@@ -42,9 +44,9 @@ type BalanceItem = { id: string; productId: string | null; quantity: number; uni
  * pedido. Además solo emite los que falten por línea respecto a `alreadyIssued`.
  *
  * El saldo sale del precio cobrado por la línea (el de su variante, que no
- * admite cupones) más la bonificación vigente cuando se hizo el pedido
- * (`bonusAt`: un pago en OXXO que se acredita después conserva lo prometido).
- * La vigencia corre desde el pago (`now`).
+ * admite cupones) más la bonificación vigente en `bonusAt` (ver
+ * `giftBalanceBonusAt`: la fecha del pedido, salvo en el pago tardío de un
+ * pedido cancelado). La vigencia corre desde el pago (`now`).
  */
 export async function issueGiftBalances(
   tx: Tx,
@@ -93,7 +95,12 @@ export async function issueGiftBalances(
 /**
  * Emite el remanente de un código de saldo ya consumido por este pedido (al
  * apartarse al crear el pedido, o al pagarse si era un pedido viejo): un código
- * nuevo con lo que no se usó, con el mismo vencimiento que el original.
+ * nuevo con lo que no se usó.
+ *
+ * - Una sola vez por pedido: si su metadata ya trae `giftBalanceRemainder`, se
+ *   devuelve ese y no se emite otro.
+ * - Vence cuando vencía el original (sin fecha, a 12 meses), pero nunca antes
+ *   de 30 días desde que se emite.
  */
 export async function issueGiftBalanceRemainder(
   tx: Tx,
@@ -102,14 +109,18 @@ export async function issueGiftBalanceRemainder(
     row: { value: string; expiresAt: Date | null };
     usedAmount: string;
     now?: Date;
+    /** Metadata del pedido, para no emitir dos veces. */
+    metadata?: unknown;
   },
 ): Promise<IssuedGiftBalance | null> {
+  const existing = giftBalanceRemainderOf(input.metadata);
+  if (existing) return existing;
+
   const now = input.now ?? new Date();
   const remainderMinor = giftBalanceRemainderMinor(giftBalanceOfRow(input.row), toMinor(input.usedAmount));
   if (remainderMinor <= 0) return null;
 
-  // El remanente vence cuando vencía el original (sin fecha, a 12 meses de hoy).
-  const expiresAt = input.row.expiresAt ?? giftBalanceExpiresAt(now);
+  const expiresAt = giftBalanceRemainderExpiresAt(input.row.expiresAt, now);
   const code = await insertGiftBalanceCode(tx, remainderMinor, expiresAt);
   return {
     code,

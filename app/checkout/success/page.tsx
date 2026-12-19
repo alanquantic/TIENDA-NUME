@@ -22,7 +22,7 @@ import { analyticsCouponLabel } from '@/lib/trial-discount';
 import { config } from '@/lib/config';
 import { GiftCardCodes } from '@/components/gift-card-codes';
 import { GiftBalanceCodes } from '@/components/gift-balance-codes';
-import { paymentHoldOf } from '@/lib/gift-hold';
+import { paymentHoldOf } from '@/lib/payment-hold';
 import {
   GIFT_BALANCE_BONUS_PCT,
   giftBalanceCard,
@@ -117,7 +117,9 @@ export default async function SuccessPage() {
   // tarjeta en revisión): no se dice "pago aprobado" hasta que lo confirme el aviso.
   const isPending = order?.status === 'pending';
   // Cobrado pero retenido: la tarjeta de regalo ya no estaba libre al confirmarse el pago.
-  const isHeld = !!order && !!paymentHoldOf(order.metadata);
+  // Cobrado pero retenido para revisión (tarjeta de regalo no disponible, o pago muy tardío).
+  const heldReason = order ? (paymentHoldOf(order.metadata)?.reason ?? null) : null;
+  const isHeld = heldReason != null;
   const isClosed = !isHeld && (order?.status === 'cancelled' || order?.status === 'refunded');
 
   // Tarjetas de regalo compradas en este pedido: sus códigos y enlaces.
@@ -241,10 +243,11 @@ export default async function SuccessPage() {
       {isHeld && order && (
         <div className="mt-8 rounded-xl border-2 border-amber-500/40 bg-amber-500/10 p-5 text-center">
           <p className="text-base leading-relaxed">
-            La tarjeta de regalo que usaste en este pedido ya se había usado en otro pedido, así
-            que no pudimos completarlo automáticamente. Nuestro equipo ya recibió el aviso y te
-            escribirá a <strong>{order.customerEmail}</strong> para entregarte tu pedido o
-            reembolsarte lo que pagaste.
+            {heldReason === 'late-payment'
+              ? 'Tu pago llegó varios días después de que el pedido se canceló por falta de pago, así que no pudimos completarlo automáticamente.'
+              : 'La tarjeta de regalo que usaste en este pedido ya no estaba disponible (se usó en otro pedido, se desactivó o venció), así que no pudimos completarlo automáticamente.'}{' '}
+            Nuestro equipo ya recibió el aviso y te escribirá a <strong>{order.customerEmail}</strong>{' '}
+            para entregarte tu pedido o reembolsarte lo que pagaste.
           </p>
         </div>
       )}

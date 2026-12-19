@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { rejectCrossSite } from '@/lib/request-guard';
 import { and, eq, gt, sql } from 'drizzle-orm';
@@ -17,6 +17,7 @@ import {
   holdGiftCodeForCheckout,
   isHoldableCode,
   type GiftCodeHold,
+  type GiftHoldTransfer,
 } from '@/lib/gift-hold';
 import { getAvailablePaymentMethods, PAYMENT_METHOD_LABEL } from '@/lib/payments/settings';
 import { createMpPreference } from '@/lib/payments/mercadopago';
@@ -171,6 +172,8 @@ export async function POST(req: Request) {
   // (TARJETA- o SALDO-) se aparta en la misma transacción: así dos pedidos no
   // pueden usar el mismo código, aunque uno se pague días después (OXXO).
   const number = generateOrderNumber();
+  // El id se fija aquí para anotar un traspaso de apartado en los dos pedidos.
+  const orderId = randomUUID();
   // Datos de reporte por (variantId, reportKey). Dos productos que compartan el
   // mismo reportKey capturan datos por separado (regalo para otra persona).
   const reportInputs = input.reports ?? [];
@@ -180,16 +183,23 @@ export async function POST(req: Request) {
   try {
     order = await db.transaction(async (tx) => {
       let giftCodeHold: GiftCodeHold | null = null;
+      let giftHoldTransfer: GiftHoldTransfer | null = null;
       if (giftCodeToHold) {
-        const held = await holdGiftCodeForCheckout(tx, { code: giftCodeToHold, email: input.email });
+        const held = await holdGiftCodeForCheckout(tx, {
+          code: giftCodeToHold,
+          email: input.email,
+          order: { id: orderId, number },
+        });
         if (held.status === 'unavailable') {
           throw new GiftCodeUnavailableError(giftHoldUnavailableMessage(giftCodeToHold, held.heldElsewhere));
         }
         giftCodeHold = held.hold;
+        giftHoldTransfer = held.transfer;
       }
       const [created] = await tx
         .insert(orders)
         .values({
+          id: orderId,
           number,
           customerEmail: input.email,
           customerFirstName: input.firstName,
@@ -214,6 +224,7 @@ export async function POST(req: Request) {
             ...(method ? { paymentMode: method.mode } : {}),
             ...metaMetadata,
             ...(giftCodeHold ? { giftCodeHold } : {}),
+            ...(giftHoldTransfer ? { giftHoldTransfers: [giftHoldTransfer] } : {}),
           },
         })
         .returning();

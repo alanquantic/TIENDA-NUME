@@ -50,6 +50,31 @@ export function normalizeGiftCode(code: string): string {
   return code.trim().toUpperCase();
 }
 
+/**
+ * Código de regalo (agenda o saldo) enmascarado para avisos internos y el
+ * panel: conserva el prefijo y los últimos 4 caracteres. El código completo es
+ * un secreto al portador.
+ */
+export function maskGiftCode(code: string): string {
+  const upper = code.trim().toUpperCase();
+  const dash = upper.indexOf('-');
+  const prefix = dash >= 0 ? upper.slice(0, dash + 1) : '';
+  let keep = 4;
+  const body = [...upper.slice(prefix.length)]
+    .reverse()
+    .map((ch) => {
+      if (ch === '-') return ch;
+      if (keep > 0) {
+        keep--;
+        return ch;
+      }
+      return '•';
+    })
+    .reverse()
+    .join('');
+  return prefix + body;
+}
+
 export function isGiftCode(code: string | null | undefined): boolean {
   return !!code && GIFT_CODE_RE.test(normalizeGiftCode(code));
 }

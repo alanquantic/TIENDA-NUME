@@ -11,6 +11,7 @@ import { REGIMEN_FISCAL, USO_CFDI } from '@/lib/sat-catalog';
 import { analyticsCouponLabel } from '@/lib/trial-discount';
 import { giftShippingMinor } from '@/lib/gift-code';
 import { giftBalanceRemainderMinor } from '@/lib/gift-balance';
+import { thresholdSubtotalMinor } from '@/lib/coupon-base';
 
 type BillingInput = {
   rfc: string;
@@ -252,6 +253,10 @@ export function CheckoutForm({
     (item) => item.type === 'physical' || physicalSlugs.has(item.slug),
   );
   const subtotalMinor = items.reduce((s, i) => s + toMinor(i.priceAmount) * i.quantity, 0);
+  // El envío gratis por monto no cuenta las tarjetas de regalo (igual que el servidor).
+  const freeShippingBaseMinor = thresholdSubtotalMinor(
+    items.map((i) => ({ slug: i.slug, totalMinor: toMinor(i.priceAmount) * i.quantity })),
+  );
 
   const applicableRates = useMemo(
     () =>
@@ -272,7 +277,7 @@ export function CheckoutForm({
   function ratePriceMinor(r: ShippingRateDTO): number {
     const base = toMinor(r.amount);
     const freeOver = r.freeOverAmount ? toMinor(r.freeOverAmount) : null;
-    return freeOver !== null && subtotalMinor >= freeOver ? 0 : base;
+    return freeOver !== null && freeShippingBaseMinor >= freeOver ? 0 : base;
   }
 
   // Con tarjeta de regalo el envío estándar ya está pagado; de una tarifa más

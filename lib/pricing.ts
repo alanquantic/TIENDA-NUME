@@ -6,7 +6,7 @@ import { toMinor } from './money';
 import { getShippingOptions, resolveShippingRate } from './shipping';
 import { effectivePrice } from './sale-price';
 import { effectiveMaxPerOrder } from './order-limits';
-import { couponBaseMinor } from './coupon-base';
+import { couponBaseMinor, thresholdSubtotalMinor } from './coupon-base';
 import type { CheckoutInput } from './validation';
 import { askNumerathumTrialDiscount } from './numerathum-trial-discount';
 import {
@@ -184,7 +184,7 @@ export async function priceCart(input: CheckoutInput): Promise<Quote> {
   let discountCode: string | null = null;
   let coversStandardShipping = false;
   if (input.discountCode) {
-    const applied = await applyDiscount(input.discountCode, subtotalMinor, lines, input.email);
+    const applied = await applyDiscount(input.discountCode, lines, input.email);
     discountMinor = applied.amountMinor;
     discountCode = applied.code;
     coversStandardShipping = applied.freeShipping;
@@ -192,7 +192,9 @@ export async function priceCart(input: CheckoutInput): Promise<Quote> {
 
   const taxableBase = Math.max(0, subtotalMinor - discountMinor);
 
-  // Envío (solo si hay físicos y se eligió tarifa)
+  // Envío (solo si hay físicos y se eligió tarifa). El envío gratis por monto
+  // no cuenta las tarjetas de regalo del carrito.
+  const freeShippingBaseMinor = thresholdSubtotalMinor(lines);
   let shippingMinor = 0;
   let shippingMethod: string | null = null;
   const shippingCountry = input.shippingAddress?.country ?? null;
@@ -200,14 +202,14 @@ export async function priceCart(input: CheckoutInput): Promise<Quote> {
     throw new PricingError('Por el momento, los productos físicos solo se envían dentro de México.');
   }
   if (requiresShipping && input.shippingRateId) {
-    const rate = await resolveShippingRate(input.shippingRateId, shippingCountry, subtotalMinor);
+    const rate = await resolveShippingRate(input.shippingRateId, shippingCountry, freeShippingBaseMinor);
     if (!rate) throw new PricingError('El método de envío seleccionado no es válido.');
     shippingMinor = rate.amountMinor;
     shippingMethod = rate.name;
     // Tarjeta de regalo: el envío estándar ya está pagado. Si hubiera una
     // tarifa más cara y se elige, solo se cobra la diferencia.
     if (coversStandardShipping && shippingMinor > 0) {
-      const options = await getShippingOptions(shippingCountry, subtotalMinor);
+      const options = await getShippingOptions(shippingCountry, freeShippingBaseMinor);
       shippingMinor = giftShippingMinor(shippingMinor, options.map((option) => option.amountMinor));
     }
   } else if (requiresShipping && !input.shippingRateId) {
@@ -242,8 +244,8 @@ export async function previewDiscount(
   code: string,
   email?: string | null,
 ): Promise<AppliedDiscount> {
-  const { lines, subtotalMinor } = await priceLines(items);
-  return applyDiscount(code, subtotalMinor, lines, email);
+  const { lines } = await priceLines(items);
+  return applyDiscount(code, lines, email);
 }
 
 export type AppliedDiscount = {
@@ -272,7 +274,6 @@ async function redemptionsByEmail(code: string, email: string): Promise<number> 
 
 async function applyDiscount(
   code: string,
-  subtotalMinor: number,
   lines: PricedLine[],
   email?: string | null,
 ): Promise<AppliedDiscount> {
@@ -305,8 +306,9 @@ async function applyDiscount(
       );
     }
   }
-  // El mínimo siempre se evalúa contra el subtotal del carrito.
-  if (row.minSubtotal && subtotalMinor < toMinor(row.minSubtotal)) {
+  // El mínimo se evalúa contra el subtotal del carrito sin las tarjetas de
+  // regalo (que no se pueden usar para alcanzarlo).
+  if (row.minSubtotal && thresholdSubtotalMinor(lines) < toMinor(row.minSubtotal)) {
     throw new PricingError('El subtotal no alcanza el mínimo del cupón.');
   }
 

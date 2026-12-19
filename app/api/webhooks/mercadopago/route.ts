@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { getMpPayment, verifyMpSignature } from '@/lib/payments/mercadopago';
 import { completeOrderPayment, PaymentMismatchError } from '@/lib/payments/complete';
 import { markWebhookEvent, recordWebhookEvent } from '@/lib/payments/webhook-log';
+import { revokeGiftCardsAfterRefund } from '@/lib/payments/refund';
+import { isRevokingPaymentStatus } from '@/lib/gift-revoke';
 import type { PaymentMode } from '@/lib/payments/settings';
 
 export const runtime = 'nodejs';
@@ -56,6 +58,23 @@ export async function POST(req: Request) {
   if (!rowId) return NextResponse.json({ received: true, duplicate: true });
 
   const orderId = payment.external_reference;
+
+  // Reembolso o disputa: se desactivan las tarjetas de regalo sin gastar que
+  // emitió el pedido. Idempotente (el registro va por id:estado y el pedido
+  // guarda qué avisos ya aplicó).
+  if (orderId && isRevokingPaymentStatus(payment.status)) {
+    try {
+      await revokeGiftCardsAfterRefund({ orderId, paymentId: String(payment.id), status: payment.status, mode });
+      await markWebhookEvent(rowId, { orderId });
+      return NextResponse.json({ received: true });
+    } catch (err) {
+      console.error('[webhook mercadopago] no se pudieron desactivar las tarjetas', orderId, err);
+      await markWebhookEvent(rowId, { orderId, error: err });
+      // 500 → Mercado Pago reintenta y el aviso con error se vuelve a procesar.
+      return NextResponse.json({ error: 'No se pudo procesar.' }, { status: 500 });
+    }
+  }
+
   if (payment.status !== 'approved' || !orderId) {
     await markWebhookEvent(rowId, { orderId });
     return NextResponse.json({ received: true });

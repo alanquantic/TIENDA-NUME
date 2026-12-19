@@ -8,7 +8,7 @@ import { NO_CATEGORY, orderFiltersQuery, parseOrderFilters } from '@/lib/admin/o
 import { distinctKinds, itemsForOrders } from '@/lib/admin/order-items';
 import { ITEM_KIND_LABEL, isTestOrder } from '@/lib/admin/order-kinds';
 import { orderConditions } from '@/lib/admin/order-query';
-import { paymentHoldOf } from '@/lib/gift-hold';
+import { paymentHoldOf } from '@/lib/payment-hold';
 
 export const dynamic = 'force-dynamic';
 

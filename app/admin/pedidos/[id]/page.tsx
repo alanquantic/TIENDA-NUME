@@ -30,7 +30,10 @@ import { OFFICE_PAYMENT_LABEL, type OfficePaymentMethod } from '@/lib/office/ord
 import { OFFICE_SYSTEM_LABEL, isOfficeSystem } from '@/lib/office/systems';
 import { giftBalancesForAdmin, giftCardsForAdmin } from '@/lib/gift-admin';
 import { giftBalanceExpiryLabel } from '@/lib/gift-balance';
-import { giftCodeHoldOf, paymentHoldOf } from '@/lib/gift-hold';
+import { giftCodeHoldOf, giftHoldTransfersOf } from '@/lib/gift-hold';
+import { paymentHoldOf, paymentHoldReasonText } from '@/lib/payment-hold';
+import { giftRevocationsOf } from '@/lib/gift-revoke';
+import { maskGiftCode } from '@/lib/gift-code';
 
 export const dynamic = 'force-dynamic';
 
@@ -135,6 +138,9 @@ export default async function OrderDetail({ params }: { params: { id: string } }
   // Tarjeta de regalo apartada por este pedido pendiente, o pedido cobrado y retenido.
   const giftHold = giftCodeHoldOf(order.metadata);
   const paymentHold = paymentHoldOf(order.metadata);
+  // Traspasos del apartado entre pedidos, y tarjetas desactivadas por reembolso o contracargo.
+  const holdTransfers = giftHoldTransfersOf(order.metadata);
+  const revocations = giftRevocationsOf(order.metadata);
 
   const addr = (order.shippingAddress ?? null) as Address | null;
   const billing = (order.billingInfo ?? null) as Billing | null;
@@ -169,16 +175,76 @@ export default async function OrderDetail({ params }: { params: { id: string } }
           </p>
           <p className="mt-1">
             Se cobraron {formatDecimal(paymentHold.amount, order.currency)}
-            {paymentHold.paymentId ? <> (pago <span className="font-mono">{paymentHold.paymentId}</span>)</> : null}{' '}
-            {paymentHold.late ? 'cuando el pedido ya estaba cancelado, ' : ''}pero la tarjeta de regalo{' '}
-            <span className="font-mono">{paymentHold.code}</span> ya se había usado en otro pedido, o se
-            desactivó o venció. No se activó ningún producto ni se generaron descargas, reportes o
-            correo al cliente.
+            {paymentHold.paymentId ? <> (pago <span className="font-mono">{paymentHold.paymentId}</span>)</> : null}.{' '}
+            {paymentHoldReasonText(paymentHold)}{' '}
+            {paymentHold.rivalOrder && (
+              <Link
+                href={adminHref(`/pedidos/${paymentHold.rivalOrder.id}`)}
+                className="underline underline-offset-4"
+              >
+                Ver {paymentHold.rivalOrder.number}
+              </Link>
+            )}
+          </p>
+          <p className="mt-1">
+            No se activó ningún producto ni se generaron descargas, reportes o correo al cliente.
           </p>
           <p className="mt-2 font-semibold">
             Reembolsar lo cobrado o entregar a mano (por ejemplo, con una venta de oficina en
             cortesía) y avisarle al cliente.
           </p>
+        </div>
+      )}
+
+      {(holdTransfers.length > 0 || revocations.length > 0) && (
+        <div className="mt-6 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm leading-relaxed">
+          {holdTransfers.map((transfer) => {
+            const other = transfer.from.id === order.id ? transfer.to : transfer.from;
+            const gave = transfer.from.id === order.id;
+            return (
+              <p key={`${transfer.at}-${transfer.from.id}`}>
+                {fmtShort.format(new Date(transfer.at))}: el apartado de la tarjeta{' '}
+                <span className="font-mono">{maskGiftCode(transfer.code)}</span>{' '}
+                {gave ? 'pasó de este pedido a' : 'llegó a este pedido desde'}{' '}
+                <Link href={adminHref(`/pedidos/${other.id}`)} className="underline underline-offset-4">
+                  {other.number}
+                </Link>{' '}
+                {transfer.reason === 'retry'
+                  ? '(el cliente volvió a intentar la compra).'
+                  : gave
+                    ? '(ese pedido se pagó y este seguía sin pagar).'
+                    : '(este pedido se pagó y aquel seguía sin pagar).'}
+              </p>
+            );
+          })}
+          {revocations.map((revocation) => (
+            <div key={revocation.key} className={holdTransfers.length > 0 ? 'mt-2' : ''}>
+              <p className="font-semibold">
+                {fmtShort.format(new Date(revocation.at))}: el pago {revocation.paymentId}{' '}
+                {revocation.status === 'refunded'
+                  ? 'se reembolsó'
+                  : revocation.status === 'charged_back'
+                    ? 'tuvo un contracargo'
+                    : 'entró en disputa'}
+                . Tarjetas de regalo desactivadas: {revocation.deactivated.length}.
+              </p>
+              {revocation.deactivated.map((entry) => (
+                <p key={entry.code} className="font-mono">
+                  {maskGiftCode(entry.code)}
+                  {entry.amount ? ` · ${formatDecimal(entry.amount, order.currency)}` : ''}
+                </p>
+              ))}
+              {revocation.spent.map((entry) => (
+                <p key={entry.code}>
+                  Ya gastada: <span className="font-mono">{maskGiftCode(entry.code)}</span> ·{' '}
+                  {formatDecimal(entry.amount, order.currency)} en{' '}
+                  <Link href={adminHref(`/pedidos/${entry.orderId}`)} className="underline underline-offset-4">
+                    {entry.orderNumber}
+                  </Link>
+                </p>
+              ))}
+            </div>
+          ))}
         </div>
       )}
 

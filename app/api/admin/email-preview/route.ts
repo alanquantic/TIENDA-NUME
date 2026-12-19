@@ -3,6 +3,7 @@ import { adminHref } from '@/lib/admin-path';
 import {
   renderOrderConfirmation,
   renderOrderFailed,
+  renderGiftRevocationNotification,
   renderOrderHeldNotification,
   renderOrderNotification,
   type OrderEmailData,
@@ -132,7 +133,7 @@ const redemptionSample: OrderEmailData = {
 };
 
 // Vista previa de los templates (protegida por el middleware de /api/admin/*).
-// Uso: /api/admin/email-preview?type=confirmation  |  ?type=failed  |  ?type=notification  |  ?type=retenido  |  ?type=regalo  |  ?type=canje  |  ?type=saldo  |  ?type=saldo-uso
+// Uso: /api/admin/email-preview?type=confirmation  |  ?type=failed  |  ?type=notification  |  ?type=retenido  |  ?type=desactivadas  |  ?type=regalo  |  ?type=canje  |  ?type=saldo  |  ?type=saldo-uso
 export async function GET(req: Request) {
   const type = new URL(req.url).searchParams.get('type') ?? 'confirmation';
   const adminUrl = `${config.appUrl}${adminHref('/pedidos/ejemplo')}`;
@@ -157,7 +158,24 @@ export async function GET(req: Request) {
           isTest: false,
           requiresInvoice: false,
           paymentId: '1234567890',
-          latePayment: true,
+          reasonText:
+            'Cuando llegó el pago (el pedido ya estaba cancelado), la tarjeta de regalo SALDO-•••••-•••••-•3456 ya la había usado el pedido pagado NUME-EJEMPLO02.',
+          latePaymentReason: false,
+        });
+      case 'desactivadas':
+        return renderGiftRevocationNotification({
+          number: sample.number,
+          customerName: sample.customerName,
+          customerEmail: sample.customerEmail,
+          currency: sample.currency,
+          adminUrl,
+          paymentStatus: 'refunded',
+          paymentId: '1234567890',
+          deactivated: [
+            { code: 'SALDO-BCDFG-HJKLM-23456', amount: '1150.00' },
+            { code: 'SALDO-NPQRS-TVWXZ-34567', amount: '250.00' },
+          ],
+          spent: [{ code: 'SALDO-CDFGH-JKLMN-45678', orderNumber: 'NUME-EJEMPLO02', amount: '900.00' }],
         });
       case 'regalo':
         return renderOrderConfirmation(giftSample);

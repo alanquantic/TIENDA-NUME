@@ -30,6 +30,7 @@ import { officeSystemFor } from './office/systems';
 import { giftCardLinks, isGiftRedemption, issuedGiftCards } from './gift-code';
 import { issueGiftCodes } from './gift-issue';
 import {
+  giftBalanceBonusAt,
   giftBalanceCard,
   isGiftBalanceCode,
   isGiftBalanceRedemption,
@@ -38,12 +39,12 @@ import {
 } from './gift-balance';
 import { issueGiftBalanceRemainder, issueGiftBalances } from './gift-balance-issue';
 import {
-  acceptsPayment,
   giftCodeHoldOf,
-  paymentHoldOf,
   settleGiftCodeOnPayment,
+  withGiftHoldTransfer,
   withoutGiftCodeHold,
 } from './gift-hold';
+import { acceptsPayment, paymentHoldOf, paymentHoldReasonText } from './payment-hold';
 import {
   adminAuditLog,
   categories,
@@ -231,15 +232,16 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
     }
     const now = new Date();
 
-    // Tarjeta de regalo (agenda o saldo) con la que se pagó el pedido. Casi
-    // siempre quedó apartada al crear el pedido y ya está consumida. Un pedido
-    // creado antes del apartado, o un pago tardío cuyo apartado se devolvió al
-    // cancelarse, la consume ahora, solo si sigue libre. Si ya no lo está y hubo
-    // cobro, no se entrega nada: queda retenido para revisión.
+    // Decide si se entrega o queda retenido: pago tardío fuera de margen, o
+    // tarjeta de regalo (agenda o saldo) que ya no está libre. Casi siempre la
+    // tarjeta quedó apartada al crear el pedido y ya está consumida; un pedido
+    // sin apartado la consume ahora (y un pago gana contra un apartado sin
+    // pagar). Ver `settleGiftCodeOnPayment`.
     const gift = await settleGiftCodeOnPayment(tx, order, { paymentId: meta.paymentIntentId, now });
     if (gift.kind === 'held') {
+      const hold = paymentHoldOf(gift.order.metadata);
       console.error(
-        `[regalo] el pedido ${order.number} se cobró con una tarjeta de regalo que ya no estaba libre: retenido`,
+        `[retenido] el pedido ${order.number} se cobró y no se entregó: ${hold ? paymentHoldReasonText(hold) : 'sin motivo'}`,
       );
       const heldItems = await tx.select().from(orderItems).where(eq(orderItems.orderId, orderId));
       return { kind: 'held' as const, held: gift.order, items: heldItems };
@@ -269,12 +271,14 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
     const giftCards = await issueGiftCodes(tx, items, issuedGiftCards(paidOrder.metadata));
     // Tarjetas de saldo: igual, un código por unidad con su saldo (y bonificación).
     const paidAt = paidOrder.paidAt ?? new Date();
+    // La bonificación se compara con la fecha del pedido, salvo en un pago
+    // tardío de un pedido cancelado (`order` aún trae el estado anterior).
     const giftBalances = await issueGiftBalances(
       tx,
       items,
       issuedGiftBalances(paidOrder.metadata),
       paidAt,
-      order.createdAt,
+      giftBalanceBonusAt(order, paidAt),
     );
 
     // Saldo: lo que no se usó sale en un código nuevo con el mismo vencimiento.
@@ -285,6 +289,7 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
             row: gift.row,
             usedAmount: order.discountAmount,
             now: paidAt,
+            metadata: paidOrder.metadata,
           })
         : null;
 
@@ -306,10 +311,12 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
     };
     // El apartado ya es definitivo: la marca se borra (así ninguna cancelación
     // posterior lo devolvería).
+    // Si se le quitó el apartado a un pedido sin pagar, queda anotado aquí también.
     const hadHold = !!giftCodeHoldOf(paidOrder.metadata);
-    if (Object.keys(metadataPatch).length || hadHold) {
+    if (Object.keys(metadataPatch).length || hadHold || gift.transfer) {
+      const base = withoutGiftCodeHold(paidOrder.metadata);
       await tx.update(orders).set({
-        metadata: { ...withoutGiftCodeHold(paidOrder.metadata), ...metadataPatch },
+        metadata: { ...(gift.transfer ? withGiftHoldTransfer(base, gift.transfer) : base), ...metadataPatch },
       }).where(eq(orders.id, orderId));
     }
 
@@ -616,6 +623,7 @@ async function notifyOrderHeld(order: Order, items: OrderItem[]): Promise<void> 
     isTest: isTestPayment(order),
     requiresInvoice: order.requiresInvoice,
     paymentId: hold?.paymentId ?? order.externalPaymentIntentId,
-    latePayment: hold?.late ?? false,
+    reasonText: hold ? paymentHoldReasonText(hold) : 'Sin motivo registrado.',
+    latePaymentReason: hold?.reason === 'late-payment',
   }, order.id);
 }

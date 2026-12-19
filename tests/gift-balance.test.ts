@@ -7,17 +7,20 @@ import {
   GIFT_BALANCE_BONUS_UNTIL,
   GIFT_BALANCE_MAX_PER_ORDER,
   GIFT_BALANCE_MESSAGES,
+  GIFT_BALANCE_REMAINDER_MIN_DAYS,
   GIFT_BALANCE_SLUG,
   GIFT_BALANCE_VALID_MONTHS,
   acceptsGiftBalance,
   buildGiftBalanceCode,
   giftBalanceBonusActive,
+  giftBalanceBonusAt,
   giftBalanceCard,
   giftBalanceCodeRow,
   giftBalanceCoverageMinor,
   giftBalanceExpiresAt,
   giftBalanceForPaidMinor,
   giftBalanceOfRow,
+  giftBalanceRemainderExpiresAt,
   giftBalanceRemainderMinor,
   giftBalanceRemainderOf,
   giftCardsMaxPerOrder,
@@ -345,6 +348,13 @@ describe('emisión de códigos de saldo al pagarse el pedido', () => {
     assert.ok(inserted.every((row) => row.maxRedemptions === 1 && row.type === 'fixed'));
   });
 
+  it('la fecha de la bonificación: la del pedido, salvo en el pago tardío de un cancelado', () => {
+    const createdAt = BEFORE_END;
+    const paid = new Date('2027-01-10T18:00:00.000Z');
+    assert.equal(giftBalanceBonusAt({ status: 'pending', createdAt }, paid), createdAt);
+    assert.equal(giftBalanceBonusAt({ status: 'cancelled', createdAt }, paid), paid);
+  });
+
   it('la bonificación depende de cuándo se hizo el pedido, no de cuándo se acreditó', async () => {
     const after = new Date('2027-01-10T18:00:00.000Z');
     const one = [{ id: 'i', productId: BALANCE_PRODUCT_ID, quantity: 1, unitAmount: '1000.00' }];
@@ -436,6 +446,38 @@ describe('remanente del saldo al pagarse el pedido', () => {
       now: usedAt,
     });
     assert.equal(remainder?.expiresAt, '2028-02-01T18:00:00.000Z');
+  });
+
+  it('un remanente dura al menos 30 días aunque el original venza antes', async () => {
+    const { tx, codes } = fakeDb([]);
+    const soon = new Date('2027-02-05T18:00:00.000Z');
+    const remainder = await issueGiftBalanceRemainder(tx, {
+      code: SAMPLE,
+      row: { value: '1150.00', expiresAt: soon },
+      usedAmount: '150.00',
+      now: usedAt,
+    });
+    assert.equal(GIFT_BALANCE_REMAINDER_MIN_DAYS, 30);
+    assert.equal(remainder?.expiresAt, '2027-03-03T18:00:00.000Z');
+    assert.equal(codes.get(remainder!.code)!.expiresAt?.toISOString(), '2027-03-03T18:00:00.000Z');
+    // Si el original vence después de esos 30 días, se respeta su fecha.
+    assert.equal(giftBalanceRemainderExpiresAt(expiresAt, usedAt).toISOString(), expiresAt.toISOString());
+    assert.equal(giftBalanceRemainderExpiresAt(null, usedAt).toISOString(), '2028-02-01T18:00:00.000Z');
+  });
+
+  it('no emite un segundo remanente si el pedido ya tiene uno', async () => {
+    const first = fakeDb([]);
+    const remainder = await issueGiftBalanceRemainder(first.tx, { code: SAMPLE, row, usedAmount: '450.00', now: usedAt });
+    const again = fakeDb([]);
+    const repeated = await issueGiftBalanceRemainder(again.tx, {
+      code: SAMPLE,
+      row,
+      usedAmount: '450.00',
+      now: usedAt,
+      metadata: { paymentMode: 'production', giftBalanceRemainder: remainder },
+    });
+    assert.deepEqual(repeated, remainder);
+    assert.equal(again.inserted.length, 0);
   });
 
   it('el pedido en $0 que pierde la carrera se cancela con un aviso de saldo', () => {

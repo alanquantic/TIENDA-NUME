@@ -40,8 +40,10 @@ export const GIFT_BALANCE_AMOUNTS_MINOR: readonly number[] = [25_000, 50_000, 10
 export const GIFT_BALANCE_BONUS_PCT = 15;
 
 /**
- * Hasta cuándo se bonifica (se compara con el momento del pago). Después, el
- * saldo es igual a lo pagado. null = sin fecha de fin.
+ * Hasta cuándo se bonifica. Se compara con la fecha en que se hizo el pedido
+ * (un pago en OXXO que se acredita después conserva lo prometido), salvo en el
+ * pago tardío de un pedido cancelado, que se compara con la fecha del pago.
+ * Después, el saldo es igual a lo pagado. null = sin fecha de fin.
  */
 export const GIFT_BALANCE_BONUS_UNTIL: string | null = '2027-01-07T00:00:00-06:00';
 export const GIFT_BALANCE_BONUS_UNTIL_LABEL = '6 de enero de 2027';
@@ -51,6 +53,9 @@ export const GIFT_BALANCE_MAX_PER_ORDER = 3;
 
 /** Vigencia de cada código, contada desde que se paga la tarjeta. */
 export const GIFT_BALANCE_VALID_MONTHS = 12;
+
+/** Vigencia mínima de un remanente, contada desde que se emite. */
+export const GIFT_BALANCE_REMAINDER_MIN_DAYS = 30;
 
 export const GIFT_BALANCE_CODE_PREFIX = 'SALDO-';
 
@@ -121,6 +126,15 @@ export function giftBalanceBonusActive(at: Date = new Date()): boolean {
   return GIFT_BALANCE_BONUS_UNTIL == null || at.getTime() < Date.parse(GIFT_BALANCE_BONUS_UNTIL);
 }
 
+/**
+ * Fecha contra la que se compara la bonificación: la del pedido (un OXXO que
+ * se acredita días después conserva lo prometido), salvo en el pago tardío de
+ * un pedido ya cancelado, donde cuenta la fecha del pago.
+ */
+export function giftBalanceBonusAt(order: { status: string; createdAt: Date }, paidAt: Date): Date {
+  return order.status === 'cancelled' ? paidAt : order.createdAt;
+}
+
 /** Saldo que recibe quien pagó `paidMinor` por una tarjeta (con bonificación si sigue vigente). */
 export function giftBalanceForPaidMinor(paidMinor: number, at: Date = new Date()): number {
   if (paidMinor <= 0) return 0;
@@ -134,6 +148,16 @@ export function giftBalanceExpiresAt(issuedAt: Date): Date {
   const expires = new Date(issuedAt.getTime());
   expires.setUTCMonth(expires.getUTCMonth() + GIFT_BALANCE_VALID_MONTHS);
   return expires;
+}
+
+/**
+ * Vencimiento del remanente: el del código original (sin fecha, a 12 meses),
+ * pero nunca antes de 30 días desde que se emite.
+ */
+export function giftBalanceRemainderExpiresAt(originalExpiresAt: Date | null, issuedAt: Date): Date {
+  const minimum = new Date(issuedAt.getTime() + GIFT_BALANCE_REMAINDER_MIN_DAYS * 24 * 60 * 60 * 1000);
+  const expires = originalExpiresAt ?? giftBalanceExpiresAt(issuedAt);
+  return expires.getTime() < minimum.getTime() ? minimum : expires;
 }
 
 const fmtExpiry = new Intl.DateTimeFormat('es-MX', {
