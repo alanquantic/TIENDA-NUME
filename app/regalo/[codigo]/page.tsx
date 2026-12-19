@@ -9,6 +9,8 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'Canjea tu regalo',
   robots: { index: false, follow: false },
+  // La dirección lleva el código: no se manda como página de origen.
+  referrer: 'no-referrer',
 };
 
 const PROBLEMS = {

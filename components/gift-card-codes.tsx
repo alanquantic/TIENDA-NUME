@@ -26,14 +26,15 @@ export function GiftCardCodes({ cards }: { cards: GiftCardLinks[] }) {
           </p>
           <p className="mt-1 break-all font-mono text-xl font-bold">{card.code}</p>
           <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-            <a
-              href={card.postcardUrl}
-              target="_blank"
-              rel="noopener"
+            {/* Botón y no enlace: el destino lleva el código, y la medición
+                registra a dónde apuntan los enlaces en que se hace clic. */}
+            <button
+              type="button"
+              onClick={() => window.open(card.postcardUrl, '_blank', 'noopener')}
               className="rounded-lg bg-[hsl(var(--primary))] px-5 py-2.5 text-center font-semibold text-[hsl(var(--primary-foreground))]"
             >
               💌 Crear la postal de regalo
-            </a>
+            </button>
             <button
               type="button"
               onClick={() => copy(card)}

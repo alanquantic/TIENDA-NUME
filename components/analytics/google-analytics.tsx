@@ -1,6 +1,7 @@
 import Script from 'next/script'
 
 import { GA_MEASUREMENT_ID } from '@/lib/analytics'
+import { GIFT_PATH_MASK } from '@/lib/analytics/gift-url'
 
 export function GoogleAnalytics() {
   if (!GA_MEASUREMENT_ID) return null
@@ -33,6 +34,8 @@ gtag('set', 'url_passthrough', true);
     if (!allowed.test(k)) u.searchParams.delete(k);
   });
   u.hash = '';
+  // El código de una tarjeta de regalo va en la ruta: se informa sin él.
+  if (/^\\/regalo\\/.+/.test(u.pathname)) u.pathname = '${GIFT_PATH_MASK}';
   gtag('set', { page_location: u.toString() });
 })();
 `
