@@ -499,9 +499,19 @@ export function CheckoutForm({
     return (
       <div className="rounded-xl border border-dashed border-[hsl(var(--border))] p-12 text-center">
         <p className="text-[hsl(var(--muted-foreground))]">Tu carrito está vacío.</p>
-        <Link href="/" className="mt-4 inline-block underline underline-offset-4">
-          Ver catálogo
-        </Link>
+        {giftCode ? (
+          // Llegó con su tarjeta de regalo pero sin elegir la agenda: se le regresa a elegirla.
+          <Link
+            href={`/regalo/${encodeURIComponent(giftCode)}`}
+            className="mt-4 inline-block rounded-lg bg-[hsl(var(--primary))] px-5 py-2.5 font-medium text-[hsl(var(--primary-foreground))]"
+          >
+            🎁 Elegir mi agenda de regalo
+          </Link>
+        ) : (
+          <Link href="/" className="mt-4 inline-block underline underline-offset-4">
+            Ver catálogo
+          </Link>
+        )}
       </div>
     );
   }
