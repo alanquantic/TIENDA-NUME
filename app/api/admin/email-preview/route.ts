@@ -114,8 +114,25 @@ const balanceUseSample: OrderEmailData = {
   giftBalanceRemainder: { code: 'SALDO-NPQRS-TVWXZ-34567', amount: '250.00', expiresLabel: '19 de diciembre de 2027' },
 };
 
+// Canje de una tarjeta de regalo: la agenda sale en $0 y el envío estándar va incluido.
+const redemptionSample: OrderEmailData = {
+  ...sample,
+  number: 'NUME-EJEMPLO02',
+  items: [
+    { name: 'Agenda Numerológica 2027', variantName: 'Morada', quantity: 1, totalAmount: '777.00', type: 'physical' },
+  ],
+  subtotalAmount: '777.00',
+  discountAmount: '777.00',
+  discountCode: 'TARJETA-BCDFG-HJKLM-23456',
+  shippingAmount: '0.00',
+  totalAmount: '0.00',
+  shippingMethod: 'Envío estándar',
+  downloads: [],
+  reports: [],
+};
+
 // Vista previa de los templates (protegida por el middleware de /api/admin/*).
-// Uso: /api/admin/email-preview?type=confirmation  |  ?type=failed  |  ?type=notification  |  ?type=retenido  |  ?type=regalo  |  ?type=saldo  |  ?type=saldo-uso
+// Uso: /api/admin/email-preview?type=confirmation  |  ?type=failed  |  ?type=notification  |  ?type=retenido  |  ?type=regalo  |  ?type=canje  |  ?type=saldo  |  ?type=saldo-uso
 export async function GET(req: Request) {
   const type = new URL(req.url).searchParams.get('type') ?? 'confirmation';
   const adminUrl = `${config.appUrl}${adminHref('/pedidos/ejemplo')}`;
@@ -144,6 +161,8 @@ export async function GET(req: Request) {
         });
       case 'regalo':
         return renderOrderConfirmation(giftSample);
+      case 'canje':
+        return renderOrderConfirmation(redemptionSample);
       case 'saldo':
         return renderOrderConfirmation(balanceSample);
       case 'saldo-uso':

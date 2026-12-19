@@ -526,6 +526,31 @@ describe('correos de la tarjeta de saldo', () => {
     assert.equal(/Te quedó saldo/.test(renderOrderConfirmation({ ...used, giftBalanceRemainder: null }).html), false);
   });
 
+  it('el regalo va primero, con asunto propio, y el remanente se anuncia en el asunto', () => {
+    const bought = renderOrderConfirmation(purchase);
+    assert.match(bought.subject, /^🎁 Tu tarjeta de regalo está lista — pedido NUME-SALDO1$/);
+    assert.ok(bought.html.indexOf(SAMPLE) < bought.html.indexOf('Cliente'), 'el código va antes del resumen');
+    assert.match(bought.html, /Así se usa/);
+    assert.match(bought.html, /¡Tu regalo está listo!/);
+    // No habla de la agenda: este código es saldo.
+    assert.equal(/Gracias por regalar la Agenda/.test(bought.html), false);
+    const two = renderOrderConfirmation({ ...purchase, giftBalances: [card, { ...card, code: SAMPLE_2 }] });
+    assert.match(two.subject, /^🎁 Tus tarjetas de regalo están listas/);
+
+    const used = renderOrderConfirmation({
+      ...purchase,
+      discountCode: SAMPLE,
+      discountAmount: '450.00',
+      totalAmount: '0.00',
+      giftBalances: [],
+      giftBalanceRemainder: { code: SAMPLE_2, amount: '700.00', expiresLabel: '20 de diciembre de 2027' },
+    });
+    assert.match(used.subject, /te quedó saldo$/);
+    assert.ok(used.html.indexOf(SAMPLE_2) < used.html.indexOf('Cliente'), 'el código nuevo va antes del resumen');
+    // Envío pagado aparte: con saldo no se dice que va incluido en un regalo.
+    assert.equal(/Incluido en tu regalo/.test(used.html), false);
+  });
+
   it('el aviso al equipo cuenta las tarjetas y el remanente, sin los códigos', () => {
     const base = {
       adminUrl: 'https://tienda.test/admin/pedidos/123',

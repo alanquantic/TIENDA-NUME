@@ -39,8 +39,9 @@ export function ProductGallery({ images, name, fit = 'cover' }: { images: string
                   : 'border-[hsl(var(--border))] hover:border-[hsl(var(--muted-foreground))]'
               }`}
             >
+              {/* Miniaturas: no compiten con la foto principal al cargar. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={src} alt="" className={`h-full w-full ${fit === 'contain' ? 'object-contain' : 'object-cover'}`} />
+              <img src={src} alt="" loading="lazy" decoding="async" className={`h-full w-full ${fit === 'contain' ? 'object-contain' : 'object-cover'}`} />
             </button>
           ))}
         </div>
