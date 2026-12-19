@@ -8,6 +8,7 @@ import { getSessionUser } from '@/lib/nume-session';
 import { isEmailVerified, profileOf } from '@/lib/nume-auth';
 import { ipCountry } from '@/lib/analytics/meta-country';
 import { getAvailablePaymentMethods } from '@/lib/payments/settings';
+import { isGiftCode, normalizeGiftCode } from '@/lib/gift-code';
 import {
   CheckoutForm,
   type CheckoutPrefill,
@@ -60,7 +61,15 @@ async function prefillForSession(): Promise<CheckoutPrefill | null> {
   };
 }
 
-export default async function CheckoutPage() {
+export default async function CheckoutPage({
+  searchParams,
+}: {
+  searchParams?: { regalo?: string | string[] };
+}) {
+  // Canje de una tarjeta de regalo: solo se acepta un código con el formato correcto.
+  const rawGift = Array.isArray(searchParams?.regalo) ? searchParams?.regalo[0] : searchParams?.regalo;
+  const giftCode = isGiftCode(rawGift) ? normalizeGiftCode(rawGift!) : null;
+
   const [rates, physicalProducts, prefill, paymentMethods] = await Promise.all([
     db
       .select()
@@ -104,6 +113,7 @@ export default async function CheckoutPage() {
         simulate={config.simulatePayments}
         prefill={prefill}
         visitorCountry={ipCountry(headers().get('x-vercel-ip-country'))}
+        giftCode={giftCode}
       />
     </div>
   );

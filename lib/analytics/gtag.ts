@@ -2,6 +2,7 @@ import type { AnalyticsEventMap, AnalyticsEventName } from './events'
 import type { ConsentSettings } from './consent'
 import { isAdminPanelPage } from './admin-panel'
 import { metaPageView, metaTrack, setMetaConsent } from './meta-pixel'
+import { maskGiftPath } from './gift-url'
 
 declare global {
   interface Window {
@@ -48,6 +49,8 @@ export function sanitizeUrl(url: string): string {
     if (!ALLOWED_PARAMS.test(key)) parsed.searchParams.delete(key)
   }
   parsed.hash = ''
+  // El código de una tarjeta de regalo va en la ruta: se informa sin él.
+  parsed.pathname = maskGiftPath(parsed.pathname)
   const isAbsolute = /^https?:\/\//.test(url)
   return isAbsolute ? parsed.toString() : `${parsed.pathname}${parsed.search}`
 }

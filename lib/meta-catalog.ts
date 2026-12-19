@@ -12,6 +12,7 @@ import { SITE_BRAND, SITE_DESCRIPTION, SITE_TITLE } from './site';
 import { formatAmount, isRasterImage, plainText, shareableImages, variantInStock, type SeoVariant } from './seo';
 import { variantImage } from './variant-image';
 import { NUMERATHUM_PLANS, NUMERATHUM_SCREENSHOTS } from './numerathum-plans';
+import { GIFT_AGENDA_SLUG } from './gift-code';
 
 export type CatalogVariant = SeoVariant & {
   attributes: unknown;
@@ -230,7 +231,8 @@ export function buildMetaCatalogItems(
   const items: MetaCatalogItem[] = [];
 
   for (const product of products) {
-    if (isExcludedFromCatalog(product.metadata)) continue;
+    // La tarjeta de regalo no va al catálogo: no es un artículo que se envíe.
+    if (isExcludedFromCatalog(product.metadata) || product.slug === GIFT_AGENDA_SLUG) continue;
     const images = catalogImages(product, opts.appUrl);
     const rawImages = Array.isArray(product.images)
       ? (product.images as unknown[]).filter((i): i is string => typeof i === 'string')

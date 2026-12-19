@@ -9,6 +9,7 @@ import { formatMoney, toMinor } from '@/lib/money';
 import { reportsForSlug, type ReportKey } from '@/lib/report-catalog';
 import { REGIMEN_FISCAL, USO_CFDI } from '@/lib/sat-catalog';
 import { analyticsCouponLabel } from '@/lib/trial-discount';
+import { giftShippingMinor } from '@/lib/gift-code';
 
 type BillingInput = {
   rfc: string;
@@ -96,6 +97,7 @@ export function CheckoutForm({
   simulate = false,
   prefill = null,
   visitorCountry = null,
+  giftCode = null,
 }: {
   shippingRates: ShippingRateDTO[];
   physicalProductSlugs: string[];
@@ -107,6 +109,8 @@ export function CheckoutForm({
   prefill?: CheckoutPrefill | null;
   /** País según la IP (ISO de dos letras); solo para la coincidencia de anuncios. */
   visitorCountry?: string | null;
+  /** Código de una tarjeta de regalo que se viene a canjear (de /regalo/<código>). */
+  giftCode?: string | null;
 }) {
   const { items, reconcile } = useCart();
   const show = useToast((s) => s.show);
@@ -143,7 +147,13 @@ export function CheckoutForm({
   const [shippingRateId, setShippingRateId] = useState('');
   const [discountCode, setDiscountCode] = useState('');
   // Cupón validado con el botón "Aplicar" (solo este se envía al pagar).
-  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discountMinor: number } | null>(null);
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string;
+    discountMinor: number;
+    /** Tarjeta de regalo: además del descuento cubre el envío estándar. */
+    freeShipping: boolean;
+  } | null>(null);
+  const giftCodeTried = useRef(false);
   const [couponError, setCouponError] = useState<string | null>(null);
   const [couponLoading, setCouponLoading] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState(paymentMethods[0]?.method ?? null);
@@ -262,8 +272,16 @@ export function CheckoutForm({
     return freeOver !== null && subtotalMinor >= freeOver ? 0 : base;
   }
 
+  // Con tarjeta de regalo el envío estándar ya está pagado; de una tarifa más
+  // cara solo se cobra la diferencia (el servidor hace la misma cuenta).
+  const giftShipping = appliedCoupon?.freeShipping === true;
+  function chargedRateMinor(r: ShippingRateDTO): number {
+    const price = ratePriceMinor(r);
+    return giftShipping ? giftShippingMinor(price, applicableRates.map(ratePriceMinor)) : price;
+  }
+
   const selectedRate = applicableRates.find((r) => r.id === shippingRateId) ?? null;
-  const shippingMinor = requiresShipping && selectedRate ? ratePriceMinor(selectedRate) : 0;
+  const shippingMinor = requiresShipping && selectedRate ? chargedRateMinor(selectedRate) : 0;
   const discountMinor = appliedCoupon?.discountMinor ?? 0;
   const totalMinor = Math.max(0, subtotalMinor - discountMinor) + shippingMinor;
   // Pedido sin costo (cupón del 100%): no se elige método ni se pasa por pasarela.
@@ -286,7 +304,11 @@ export function CheckoutForm({
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setAppliedCoupon({ code: data.code, discountMinor: data.discountMinor });
+        setAppliedCoupon({
+          code: data.code,
+          discountMinor: data.discountMinor,
+          freeShipping: data.freeShipping === true,
+        });
         setDiscountCode(data.code);
       } else {
         setAppliedCoupon(null);
@@ -311,6 +333,17 @@ export function CheckoutForm({
     if (appliedCode) void applyCoupon(appliedCode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cartKey]);
+
+  // Canje de una tarjeta de regalo: el código llega de /regalo/<código> y se
+  // aplica solo, una vez, cuando el carrito ya está cargado.
+  useEffect(() => {
+    if (!giftCode || giftCodeTried.current || !mounted || items.length === 0) return;
+    giftCodeTried.current = true;
+    // Queda escrito en el campo: si la red falla, basta con dar clic en "Aplicar".
+    setDiscountCode(giftCode);
+    void applyCoupon(giftCode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [giftCode, mounted, items.length]);
 
   // Coincidencia avanzada de Meta: con los datos que ya conocemos (sesión
   // iniciada) o que el comprador escribió, para que sus eventos se le atribuyan.
@@ -466,9 +499,19 @@ export function CheckoutForm({
     return (
       <div className="rounded-xl border border-dashed border-[hsl(var(--border))] p-12 text-center">
         <p className="text-[hsl(var(--muted-foreground))]">Tu carrito está vacío.</p>
-        <Link href="/" className="mt-4 inline-block underline underline-offset-4">
-          Ver catálogo
-        </Link>
+        {giftCode ? (
+          // Llegó con su tarjeta de regalo pero sin elegir la agenda: se le regresa a elegirla.
+          <Link
+            href={`/regalo/${encodeURIComponent(giftCode)}`}
+            className="mt-4 inline-block rounded-lg bg-[hsl(var(--primary))] px-5 py-2.5 font-medium text-[hsl(var(--primary-foreground))]"
+          >
+            🎁 Elegir mi agenda de regalo
+          </Link>
+        ) : (
+          <Link href="/" className="mt-4 inline-block underline underline-offset-4">
+            Ver catálogo
+          </Link>
+        )}
       </div>
     );
   }
@@ -485,6 +528,20 @@ export function CheckoutForm({
       className="grid lg:grid-cols-3 gap-8 pb-24 lg:pb-0"
     >
       <div className="lg:col-span-2 space-y-8">
+        {giftShipping && (
+          <div className="rounded-xl border-2 border-green-600/50 bg-green-600/10 p-4 sm:p-5">
+            <p className="text-base font-semibold">🎁 Estás canjeando una tarjeta de regalo</p>
+            <p className="mt-1 text-sm leading-relaxed">
+              Escribe tus datos y el domicilio donde quieres recibir tu Agenda Numerológica 2027.
+              Tu agenda y su envío estándar ya están pagados
+              {totalMinor === 0 ? (
+                <>: <strong>no tienes que pagar nada</strong>.</>
+              ) : (
+                <>; lo demás de tu carrito se paga aparte.</>
+              )}
+            </p>
+          </div>
+        )}
         {/* data-clarity-mask: Clarity graba la visita sin los datos de la persona. */}
         <section data-clarity-mask="true" className="space-y-3">
           <h2 className="text-xl font-semibold">Tus datos</h2>
@@ -809,9 +866,9 @@ export function CheckoutForm({
                       {r.name}
                     </span>
                     <span className="font-medium">
-                      {ratePriceMinor(r) === 0
-                        ? 'Gratis'
-                        : formatMoney(ratePriceMinor(r), currency)}
+                      {chargedRateMinor(r) === 0
+                        ? giftShipping ? 'Incluido en tu regalo' : 'Gratis'
+                        : formatMoney(chargedRateMinor(r), currency)}
                     </span>
                   </label>
                 ))}
@@ -825,8 +882,10 @@ export function CheckoutForm({
           {appliedCoupon ? (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-green-600/40 bg-green-600/10 px-3 py-2.5 text-sm">
               <span>
-                ✓ Cupón <strong>{appliedCoupon.code}</strong> aplicado:{' '}
+                ✓ {giftShipping ? 'Tarjeta de regalo' : 'Cupón'} <strong>{appliedCoupon.code}</strong>{' '}
+                {giftShipping ? 'aplicada' : 'aplicado'}:{' '}
                 <strong>-{formatMoney(appliedCoupon.discountMinor, currency)}</strong>
+                {giftShipping ? ' y envío estándar incluido' : ''}
               </span>
               <button
                 type="button"
@@ -991,14 +1050,18 @@ export function CheckoutForm({
           <Row label="Subtotal" value={formatMoney(subtotalMinor, currency)} />
           {appliedCoupon && (
             <Row
-              label={`Descuento (${appliedCoupon.code})`}
+              label={giftShipping ? 'Tarjeta de regalo' : `Descuento (${appliedCoupon.code})`}
               value={`-${formatMoney(appliedCoupon.discountMinor, currency)}`}
             />
           )}
           {requiresShipping && (
             <Row
               label="Envío"
-              value={shippingMinor === 0 ? 'Gratis' : formatMoney(shippingMinor, currency)}
+              value={
+                shippingMinor === 0
+                  ? giftShipping ? 'Incluido en tu regalo' : 'Gratis'
+                  : formatMoney(shippingMinor, currency)
+              }
             />
           )}
         </div>

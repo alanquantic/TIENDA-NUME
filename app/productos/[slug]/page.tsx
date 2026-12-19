@@ -21,6 +21,7 @@ import { ArithmaxLicenseDetails } from '@/components/arithmax-license-details';
 import { ProductRecommendations } from '@/components/product-recommendations';
 import { discountPercent, effectivePrice } from '@/lib/sale-price';
 import { effectiveMaxPerOrder } from '@/lib/order-limits';
+import { GIFT_AGENDA_SLUG, GIFT_CODE_EXPIRES_LABEL, giftMaxPerOrder } from '@/lib/gift-code';
 import { giftPairOffer } from '@/lib/navidad';
 import { formatDecimal, formatMoney } from '@/lib/money';
 import { readVariationAttributes } from '@/lib/variations';
@@ -456,7 +457,11 @@ export default async function ProductPage({ params }: { params: { slug: string }
 
         <div>
           <span className="text-xs uppercase tracking-wide text-[hsl(var(--muted-foreground))]">
-            {product.type === 'digital' ? 'Producto digital' : 'Producto físico'}
+            {product.slug === GIFT_AGENDA_SLUG
+              ? 'Tarjeta de regalo'
+              : product.type === 'digital'
+                ? 'Producto digital'
+                : 'Producto físico'}
           </span>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight">{product.name}</h1>
           {displayPrice?.onSale && (
@@ -520,7 +525,10 @@ export default async function ProductPage({ params }: { params: { slug: string }
               image={images[0] ?? null}
               currency={product.currency}
               variants={variantOptions}
-              maxPerOrder={effectiveMaxPerOrder(product.type, product.maxPerOrder, product.id)}
+              maxPerOrder={giftMaxPerOrder(
+                product.slug,
+                effectiveMaxPerOrder(product.type, product.maxPerOrder, product.id),
+              )}
               attributes={variationAttributes}
               upsell={upsell}
               previewOnly={preview}
@@ -550,7 +558,22 @@ export default async function ProductPage({ params }: { params: { slug: string }
 
           <ProductTrust type={product.type} paymentMethods={paymentMethods.map(({ method, label }) => ({ method, label }))} />
 
+          {product.slug === GIFT_AGENDA_SLUG && (
+            <div className="mt-6 space-y-2 text-sm leading-relaxed text-[hsl(var(--muted-foreground))]">
+              <p>
+                Al pagar verás en pantalla y recibirás por correo tu <strong>código de regalo</strong>,
+                el enlace para canjearlo y el enlace para crear una postal con tu mensaje.
+              </p>
+              <p>
+                Quien reciba el regalo elige el color de su agenda y escribe su domicilio: la agenda y
+                su envío estándar a México ya van incluidos. Cada código se usa una sola vez y se
+                puede canjear hasta el {GIFT_CODE_EXPIRES_LABEL}. No aplican cupones.
+              </p>
+            </div>
+          )}
+
           {product.type === 'digital' &&
+            product.slug !== GIFT_AGENDA_SLUG &&
             (['licencia-software-arithmax-3-anos', 'licencia-software-arithmax-1-ano'].includes(
               product.slug,
             ) ? (

@@ -10,6 +10,14 @@ const securityHeaders = [
   { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
 ];
 
+/**
+ * El código de una tarjeta de regalo va en la dirección (/regalo/<código> y
+ * /checkout?regalo=<código>). Desde esas páginas no se le dice a nadie de dónde
+ * viene la visita, ni a la propia tienda: así la página siguiente (la de
+ * gracias) no recibe esa dirección y la medición no puede leerla.
+ */
+const giftNoReferrer = [{ key: 'Referrer-Policy', value: 'no-referrer' }];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // Evita que el build de producción sobrescriba la caché del servidor local.
@@ -29,7 +37,12 @@ const nextConfig = {
     remotePatterns: [{ protocol: 'https', hostname: '**' }],
   },
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      // Después de la regla general: con la misma cabecera gana la última.
+      { source: '/regalo/:path*', headers: giftNoReferrer },
+      { source: '/checkout', has: [{ type: 'query', key: 'regalo' }], headers: giftNoReferrer },
+    ];
   },
   async redirects() {
     return [

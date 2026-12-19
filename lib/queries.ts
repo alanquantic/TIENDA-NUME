@@ -11,6 +11,7 @@ import {
 } from './db/schema';
 import { effectivePrice } from './sale-price';
 import { effectiveMaxPerOrder } from './order-limits';
+import { giftMaxPerOrder } from './gift-code';
 import { toMinor } from './money';
 import { variantImage } from './variant-image';
 import { AGENDA_CATEGORY_SLUG, CURRENT_YEAR_MATCH, type UpsellTarget } from './agenda-upsell';
@@ -115,7 +116,7 @@ export async function listProducts(
       inStock: false,
       variantId: r.variantId,
       maxStock,
-      maxPerOrder: effectiveMaxPerOrder(r.type, r.maxPerOrder, r.id),
+      maxPerOrder: giftMaxPerOrder(r.slug, effectiveMaxPerOrder(r.type, r.maxPerOrder, r.id)),
       categorySlug: r.categorySlug,
       categoryName: r.categoryName,
     };
@@ -285,7 +286,7 @@ function toCartData(r: CartRow): CartVariantData {
     image: variantImage(r.slug, images, (r.attributes as Record<string, string>) ?? {}) ?? images[0] ?? null,
     type: r.type,
     maxStock: r.type === 'physical' && r.trackInventory ? r.stock : null,
-    maxPerOrder: effectiveMaxPerOrder(r.type, r.maxPerOrder, r.productId),
+    maxPerOrder: giftMaxPerOrder(r.slug, effectiveMaxPerOrder(r.type, r.maxPerOrder, r.productId)),
   };
 }
 

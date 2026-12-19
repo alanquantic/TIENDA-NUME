@@ -28,6 +28,7 @@ import { REGIMEN_FISCAL, USO_CFDI } from '@/lib/sat-catalog';
 import { orderOriginOf } from '@/lib/external-purchase';
 import { OFFICE_PAYMENT_LABEL, type OfficePaymentMethod } from '@/lib/office/order-input';
 import { OFFICE_SYSTEM_LABEL, isOfficeSystem } from '@/lib/office/systems';
+import { giftCardsForAdmin } from '@/lib/gift-admin';
 
 export const dynamic = 'force-dynamic';
 
@@ -128,6 +129,8 @@ export default async function OrderDetail({ params }: { params: { id: string } }
     .innerJoin(orderItems, eq(downloadGrants.orderItemId, orderItems.id))
     .where(eq(downloadGrants.orderId, order.id));
 
+  const gift = await giftCardsForAdmin(order);
+
   const addr = (order.shippingAddress ?? null) as Address | null;
   const billing = (order.billingInfo ?? null) as Billing | null;
 
@@ -167,7 +170,44 @@ export default async function OrderDetail({ params }: { params: { id: string } }
           <Row k="Checkout ID" v={order.externalCheckoutId ?? '—'} />
           <Row k="Payment Intent" v={order.externalPaymentIntentId ?? '—'} />
           <Row k="Cupón" v={order.discountCode ?? '—'} />
+          {gift.purchasedIn && (
+            <p className="mt-2 text-sm">
+              Canje de una tarjeta de regalo comprada en el pedido{' '}
+              <Link href={adminHref(`/pedidos/${gift.purchasedIn.id}`)} className="underline underline-offset-4">
+                {gift.purchasedIn.number}
+              </Link>
+              .
+            </p>
+          )}
         </Card>
+
+        {gift.issued.length > 0 && (
+          <Card title="Tarjetas de regalo de este pedido" wide>
+            <ul className="space-y-1 text-sm">
+              {gift.issued.map((card) => (
+                <li key={card.code} className="flex flex-wrap justify-between gap-2">
+                  <span className="font-mono">{card.code}</span>
+                  {card.redeemedBy ? (
+                    <span>
+                      Canjeada en{' '}
+                      <Link href={adminHref(`/pedidos/${card.redeemedBy.id}`)} className="underline underline-offset-4">
+                        {card.redeemedBy.number}
+                      </Link>
+                    </span>
+                  ) : card.active ? (
+                    <span className="text-green-600">Sin canjear</span>
+                  ) : (
+                    <span className="text-amber-600">Desactivada</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-sm text-[hsl(var(--muted-foreground))]">
+              Cada código vale por una Agenda 2027 con envío estándar. Para cancelar una tarjeta
+              (por ejemplo, si se reembolsa este pedido), desactiva su código en Cupones.
+            </p>
+          </Card>
+        )}
 
         {office.origin === 'office' && (
           <Card title="Venta de oficina" wide>
