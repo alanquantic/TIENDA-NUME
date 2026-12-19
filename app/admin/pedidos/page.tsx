@@ -8,6 +8,7 @@ import { NO_CATEGORY, orderFiltersQuery, parseOrderFilters } from '@/lib/admin/o
 import { distinctKinds, itemsForOrders } from '@/lib/admin/order-items';
 import { ITEM_KIND_LABEL, isTestOrder } from '@/lib/admin/order-kinds';
 import { orderConditions } from '@/lib/admin/order-query';
+import { paymentHoldOf } from '@/lib/payment-hold';
 
 export const dynamic = 'force-dynamic';
 
@@ -170,8 +171,8 @@ export default async function AdminOrders({ searchParams }: {
                       {o.customerEmail}
                     </div>
                   </td>
-                  <td className={`px-4 py-3 ${statusClass(o.status)}`}>
-                    {STATUS_LABEL[o.status] ?? o.status}
+                  <td className={`px-4 py-3 ${paymentHoldOf(o.metadata) ? 'font-semibold text-red-600' : statusClass(o.status)}`}>
+                    {paymentHoldOf(o.metadata) ? 'Retenido (cobrado)' : STATUS_LABEL[o.status] ?? o.status}
                   </td>
                   <td className="px-4 py-3 text-right font-medium">
                     {formatDecimal(o.totalAmount, o.currency)}

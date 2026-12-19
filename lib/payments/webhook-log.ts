@@ -2,10 +2,13 @@ import { eq } from 'drizzle-orm';
 import { db } from '../db';
 import { webhookEvents } from '../db/schema';
 import type { PaymentMethod } from './settings';
+import { claimWebhookEvent } from './webhook-claim';
 
 /**
  * Bitácora de avisos de las pasarelas en `webhook_events`.
- * Devuelve null si el evento ya se procesó antes (mismo proveedor + id).
+ * Devuelve el id del registro si hay que procesar el aviso, o null si es un
+ * duplicado de uno ya procesado (o que se está procesando ahora mismo). Un
+ * aviso que antes terminó con error se vuelve a procesar (ver `webhook-claim`).
  */
 export async function recordWebhookEvent(
   provider: PaymentMethod,
@@ -13,18 +16,7 @@ export async function recordWebhookEvent(
   eventType: string,
   payload: unknown,
 ): Promise<string | null> {
-  const inserted = await db
-    .insert(webhookEvents)
-    .values({
-      provider,
-      eventId,
-      eventType,
-      status: 'pending',
-      payload: (payload ?? {}) as Record<string, unknown>,
-    })
-    .onConflictDoNothing({ target: [webhookEvents.provider, webhookEvents.eventId] })
-    .returning({ id: webhookEvents.id });
-  return inserted[0]?.id ?? null;
+  return claimWebhookEvent(db, { provider, eventId, eventType, payload });
 }
 
 export async function markWebhookEvent(

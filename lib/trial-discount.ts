@@ -6,6 +6,7 @@
  */
 
 import { GIFT_CODE_ANALYTICS_LABEL, isGiftCode } from './gift-code';
+import { GIFT_BALANCE_ANALYTICS_LABEL, isGiftBalanceCode } from './gift-balance';
 
 export const TRIAL_DISCOUNT_CODE = /^ORACULO20-[0-9A-F]{12}$/;
 export const ORACULO_365_SLUG = 'numerathum-oraculo-365';
@@ -24,6 +25,7 @@ export function analyticsCouponLabel(code: string | null | undefined): string | 
   if (!code) return undefined;
   // El código de una tarjeta de regalo tampoco sale de la tienda.
   if (isGiftCode(code)) return GIFT_CODE_ANALYTICS_LABEL;
+  if (isGiftBalanceCode(code)) return GIFT_BALANCE_ANALYTICS_LABEL;
   return isTrialDiscountCode(code) ? TRIAL_DISCOUNT_ANALYTICS_LABEL : code;
 }
 

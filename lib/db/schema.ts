@@ -435,7 +435,7 @@ export const emailMessages = pgTable(
     id: uuid('id').defaultRandom().primaryKey(),
     // Id que devuelve Resend; null si no se pudo enviar.
     resendId: text('resend_id').unique(),
-    // order_confirmation | order_notification | order_failed | report_ready | cart_recovery | admin_2fa
+    // order_confirmation | order_notification | order_held | gift_revoked | order_failed | report_ready | cart_recovery | admin_2fa
     kind: text('kind').notNull(),
     orderId: uuid('order_id').references(() => orders.id, { onDelete: 'set null' }),
     toEmail: text('to_email').notNull(),

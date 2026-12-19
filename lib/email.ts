@@ -6,11 +6,15 @@ import {
   renderCartRecovery,
   renderOrderConfirmation,
   renderOrderFailed,
+  renderGiftRevocationNotification,
+  renderOrderHeldNotification,
   renderOrderNotification,
   renderReportReady,
   renderTwoFactorEnabled,
   type CartRecoveryEmailData,
   type OrderEmailData,
+  type GiftRevocationEmailData,
+  type OrderHeldEmailData,
   type OrderNotificationEmailData,
   type ReportReadyEmailData,
 } from './email-templates';
@@ -26,6 +30,8 @@ function getResend(): Resend | null {
 export type EmailKind =
   | 'order_confirmation'
   | 'order_notification'
+  | 'order_held'
+  | 'gift_revoked'
   | 'order_failed'
   | 'report_ready'
   | 'cart_recovery'
@@ -105,6 +111,46 @@ export async function sendOrderNotification(
     html,
     replyTo: data.customerEmail,
     kind: 'order_notification',
+    orderId,
+  });
+}
+
+/** Aviso interno de un pedido cobrado que quedó retenido (tarjeta de regalo ya usada). */
+export async function sendOrderHeldNotification(
+  data: OrderHeldEmailData,
+  orderId?: string,
+): Promise<void> {
+  if (emailConfig.orderNotifyTo.length === 0) {
+    console.error(`[email] pedido retenido ${data.number} sin destinatario interno (ORDER_NOTIFY_EMAIL)`);
+    return;
+  }
+  const { subject, html } = renderOrderHeldNotification(data);
+  await sendEmail({
+    to: emailConfig.orderNotifyTo,
+    subject,
+    html,
+    replyTo: data.customerEmail,
+    kind: 'order_held',
+    orderId,
+  });
+}
+
+/** Aviso interno de tarjetas de regalo desactivadas por un reembolso o contracargo. */
+export async function sendGiftRevocationNotification(
+  data: GiftRevocationEmailData,
+  orderId?: string,
+): Promise<void> {
+  if (emailConfig.orderNotifyTo.length === 0) {
+    console.error(`[email] tarjetas desactivadas del pedido ${data.number} sin destinatario interno (ORDER_NOTIFY_EMAIL)`);
+    return;
+  }
+  const { subject, html } = renderGiftRevocationNotification(data);
+  await sendEmail({
+    to: emailConfig.orderNotifyTo,
+    subject,
+    html,
+    replyTo: data.customerEmail,
+    kind: 'gift_revoked',
     orderId,
   });
 }

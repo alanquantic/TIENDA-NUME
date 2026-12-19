@@ -1,6 +1,7 @@
 import { config } from './config';
 import { formatDecimal } from './money';
-import { GIFT_CODE_EXPIRES_LABEL, isGiftCode, type GiftCardLinks } from './gift-code';
+import { GIFT_CODE_EXPIRES_LABEL, isGiftCode, maskGiftCode, type GiftCardLinks } from './gift-code';
+import { isGiftBalanceCode, type GiftBalanceCard } from './gift-balance';
 import { POSTAL_NAVIDAD_URL, isPostalNavidadActive } from './navidad';
 
 // Paleta de tienda.numerologia-cotidiana.com en HEX para correo (los clientes no leen variables CSS).
@@ -93,6 +94,10 @@ export type OrderEmailData = {
   notes?: string[];
   /** Códigos de las tarjetas de regalo compradas en este pedido (solo para quien compra). */
   giftCards?: GiftCardLinks[];
+  /** Códigos de saldo comprados en este pedido (solo para quien compra). */
+  giftBalances?: GiftBalanceCard[];
+  /** Código nuevo con lo que sobró del saldo usado en este pedido (solo para quien compra). */
+  giftBalanceRemainder?: GiftBalanceCard | null;
 };
 
 // Aviso interno al equipo: el mismo pedido + datos para operarlo.
@@ -101,6 +106,31 @@ export type OrderNotificationEmailData = OrderEmailData & {
   provider: string;
   isTest: boolean;
   requiresInvoice: boolean;
+};
+
+export type OrderHeldEmailData = OrderNotificationEmailData & {
+  /** Id del pago en la pasarela, para reembolsarlo. */
+  paymentId: string | null;
+  /** Por qué se retuvo (`paymentHoldReasonText`, con el código ya enmascarado). */
+  reasonText: string;
+  /** Retenido por pago tardío (y no por la tarjeta de regalo). */
+  latePaymentReason: boolean;
+};
+
+/** Aviso interno: tarjetas de regalo desactivadas por un reembolso o contracargo. */
+export type GiftRevocationEmailData = {
+  number: string;
+  customerName: string;
+  customerEmail: string;
+  currency: string;
+  adminUrl: string;
+  /** Estado del pago en Mercado Pago: refunded, charged_back o in_mediation. */
+  paymentStatus: string;
+  paymentId: string;
+  /** Códigos (completos: aquí se enmascaran) que se desactivaron. */
+  deactivated: { code: string; amount: string | null }[];
+  /** Códigos que ya se habían gastado, con el pedido que los usó. */
+  spent: { code: string; orderNumber: string; amount: string }[];
 };
 
 export type ReportReadyEmailData = {
@@ -180,7 +210,9 @@ function layout(opts: {
 </html>`;
 }
 
-function itemsTable(data: OrderEmailData): string {
+/** `maskCodes`: avisos internos, donde el código de una tarjeta de regalo va enmascarado. */
+function itemsTable(data: OrderEmailData, opts: { maskCodes?: boolean } = {}): string {
+  const codeLabel = (code: string) => esc(opts.maskCodes ? maskGiftCode(code) : code);
   const rows = data.items
     .map(
       (item) => `
@@ -206,8 +238,10 @@ function itemsTable(data: OrderEmailData): string {
     parseFloat(data.discountAmount) > 0
       ? totalRow(
           isGiftCode(data.discountCode)
-            ? `Tarjeta de regalo (${esc(data.discountCode!)})`
-            : `Descuento${data.discountCode ? ` (${esc(data.discountCode)})` : ''}`,
+            ? `Tarjeta de regalo (${codeLabel(data.discountCode!)})`
+            : isGiftBalanceCode(data.discountCode)
+              ? `Saldo de tarjeta de regalo (${codeLabel(data.discountCode!)})`
+              : `Descuento${data.discountCode ? ` (${esc(data.discountCode)})` : ''}`,
           `- ${money(data.discountAmount, data.currency)}`,
           false,
           BRAND.green,
@@ -379,14 +413,6 @@ function giftCardsBlock(data: OrderEmailData, now?: Date): string {
     )
     .join('');
 
-  const step = (n: number, text: string) => `
-      <tr>
-        <td width="34" style="vertical-align:top;padding:5px 0;">
-          <div style="width:24px;height:24px;line-height:24px;border-radius:12px;background:${GIFT.wine};color:${GIFT.goldSoft};font-size:13px;font-weight:700;text-align:center;">${n}</div>
-        </td>
-        <td style="vertical-align:top;padding:7px 0;font-size:14px;line-height:1.5;color:${BRAND.text};">${text}</td>
-      </tr>`;
-
   return `
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 22px;background:${GIFT.cream};border:1px solid ${GIFT.border};border-radius:14px;overflow:hidden;">
       <tr><td style="padding:0;">${giftHero('Agenda Numerológica 2027, morada y amarilla', now)}</td></tr>
@@ -399,14 +425,90 @@ function giftCardsBlock(data: OrderEmailData, now?: Date): string {
       <tr><td style="padding:18px 22px 6px;">
         <div style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:${BRAND.muted};padding-bottom:4px;">Así se entrega</div>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-          ${step(1, 'Crea la postal con tu mensaje: el regalo va dentro. También puedes compartir solo el enlace.')}
-          ${step(2, 'Envíala por WhatsApp o por correo a quien quieras regalar.')}
-          ${step(3, 'Esa persona elige el color, escribe su domicilio y recibe su agenda <strong>sin pagar nada</strong>.')}
+          ${giftStep(1, 'Crea la postal con tu mensaje: el regalo va dentro. También puedes compartir solo el enlace.')}
+          ${giftStep(2, 'Envíala por WhatsApp o por correo a quien quieras regalar.')}
+          ${giftStep(3, 'Esa persona elige el color, escribe su domicilio y recibe su agenda <strong>sin pagar nada</strong>.')}
         </table>
       </td></tr>
       <tr><td style="padding:10px 22px 20px;font-size:13px;line-height:1.6;color:${BRAND.muted};">
         Nosotros no le escribimos a quien recibe el regalo: tú le compartes la postal o el enlace.
         Cada código se usa una sola vez y se puede canjear hasta el ${esc(GIFT_CODE_EXPIRES_LABEL)}. Cuídalo como si fuera efectivo.
+      </td></tr>
+    </table>`;
+}
+
+// Pasos numerados de las tarjetas de regalo.
+function giftStep(n: number, text: string): string {
+  return `
+      <tr>
+        <td width="34" style="vertical-align:top;padding:5px 0;">
+          <div style="width:24px;height:24px;line-height:24px;border-radius:12px;background:${GIFT.wine};color:${GIFT.goldSoft};font-size:13px;font-weight:700;text-align:center;">${n}</div>
+        </td>
+        <td style="vertical-align:top;padding:7px 0;font-size:14px;line-height:1.5;color:${BRAND.text};">${text}</td>
+      </tr>`;
+}
+
+const GIFT_BALANCE_RULES =
+  'Paga cualquier producto de la tienda excepto la Agenda 2027, los paquetes, el libro y otras tarjetas de regalo; el envío se paga aparte.';
+
+// Tarjetas de saldo: el monto y el código, con el mismo diseño que la tarjeta de la agenda.
+function giftBalanceCode(card: GiftBalanceCard, label: string, currency: string, divider: boolean): string {
+  return `
+      <tr><td align="center" style="padding:${divider ? '18px' : '4px'} 20px 6px;${divider ? `border-top:1px dashed ${GIFT.border};` : ''}">
+        <div style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:${BRAND.muted};">${esc(label)}</div>
+        <div style="margin:6px 0 0;font-size:28px;font-weight:700;line-height:1.2;color:${GIFT.wine};">${money(card.amount, currency)}</div>
+        <div style="display:inline-block;margin:10px 0 10px;padding:12px 18px;background:#ffffff;border:2px dashed ${GIFT.gold};border-radius:10px;font-family:'Courier New',Courier,monospace;font-size:20px;font-weight:700;letter-spacing:1px;color:${GIFT.wine};">${esc(card.code)}</div>
+        <div style="font-size:13px;color:${BRAND.muted};">Vence el ${esc(card.expiresLabel)}</div>
+      </td></tr>`;
+}
+
+// Solo va en el correo de quien compra; la tienda nunca le escribe a quien recibe el regalo.
+function giftBalancesBlock(data: OrderEmailData): string {
+  const cards = data.giftBalances ?? [];
+  if (cards.length === 0) return '';
+  const many = cards.length > 1;
+  const codes = cards
+    .map((card, index) =>
+      giftBalanceCode(card, `${many ? `Tarjeta ${index + 1} · ` : ''}Saldo de regalo`, data.currency, index > 0),
+    )
+    .join('');
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 22px;background:${GIFT.cream};border:1px solid ${GIFT.border};border-radius:14px;overflow:hidden;">
+      <tr><td align="center" style="background-color:${GIFT.wine};background-image:none;padding:12px 16px;color:${GIFT.goldSoft};font-size:13px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;">✦ ${many ? 'Tus tarjetas de regalo' : 'Tu tarjeta de regalo'} ✦</td></tr>
+      <tr><td align="center" style="padding:20px 22px 12px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+        🎁 ${many ? 'Cada código es' : 'Tu código es'} saldo para gastar en <strong>reportes, cursos, membresías y más</strong>
+        en la tienda de Numerología Cotidiana.
+      </td></tr>
+      ${codes}
+      <tr><td style="padding:18px 22px 6px;">
+        <div style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:${BRAND.muted};padding-bottom:4px;">Así se usa</div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+          ${giftStep(1, 'Compártele el código a quien quieras regalar, por WhatsApp o por correo.')}
+          ${giftStep(2, 'Esa persona elige lo que quiera en la tienda y escribe el código en el campo de <strong>cupón</strong> al pagar.')}
+          ${giftStep(3, 'Si su compra cuesta menos que el saldo, le llega un código nuevo con lo que sobró.')}
+        </table>
+      </td></tr>
+      <tr><td style="padding:10px 22px 20px;font-size:13px;line-height:1.6;color:${BRAND.muted};">
+        ${esc(GIFT_BALANCE_RULES)}
+        Nosotros no le escribimos a quien recibe el regalo: tú le compartes el código.
+        Cada código se usa una sola vez. Cuídalo como si fuera efectivo.
+      </td></tr>
+    </table>`;
+}
+
+function giftBalanceRemainderBlock(data: OrderEmailData): string {
+  const card = data.giftBalanceRemainder;
+  if (!card) return '';
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 22px;background:${GIFT.cream};border:1px solid ${GIFT.border};border-radius:14px;overflow:hidden;">
+      <tr><td align="center" style="background-color:${GIFT.wine};background-image:none;padding:12px 16px;color:${GIFT.goldSoft};font-size:13px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;">✦ Te quedó saldo ✦</td></tr>
+      <tr><td align="center" style="padding:18px 22px 12px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+        🎁 Tu tarjeta de regalo quedó usada en este pedido. Lo que sobró está en este código nuevo:
+        úsalo igual, en el campo de cupón al pagar.
+      </td></tr>
+      ${giftBalanceCode(card, 'Tu saldo restante', data.currency, false)}
+      <tr><td style="padding:12px 22px 20px;font-size:13px;line-height:1.6;color:${BRAND.muted};">
+        El código anterior ya no sirve. ${esc(GIFT_BALANCE_RULES)} Cuídalo como si fuera efectivo.
       </td></tr>
     </table>`;
 }
@@ -461,19 +563,33 @@ export function renderOrderConfirmation(
 ): { subject: string; html: string } {
   // Canje de una tarjeta de regalo: no hubo pago de quien recibe la agenda.
   const giftRedemption = isGiftCode(data.discountCode) && parseFloat(data.totalAmount) === 0;
-  // Compra de tarjetas de regalo: el código es lo importante y va primero.
+  // Pagado completo con saldo de una tarjeta: tampoco hubo cobro.
+  const balanceRedemption = isGiftBalanceCode(data.discountCode) && parseFloat(data.totalAmount) === 0;
+  // Compra de tarjetas de regalo (agenda o saldo): el código es lo importante y va primero.
   const giftCount = data.giftCards?.length ?? 0;
-  const giftPurchase = giftCount > 0;
+  const balanceCount = data.giftBalances?.length ?? 0;
+  const cardCount = giftCount + balanceCount;
+  const giftPurchase = cardCount > 0;
   const orderNumber = `<strong style="color:${BRAND.purple};">${esc(data.number)}</strong>`;
-  const intro = giftPurchase
-    ? `Recibimos tu pago correctamente. Gracias por regalar la Agenda Numerológica 2027:
-       ${giftCount > 1 ? 'estos son tus códigos' : 'este es tu código'} y la postal para entregarlo.
-       Tu pedido es el ${orderNumber}; el resumen va más abajo.`
-    : `${giftRedemption ? 'Canjeaste tu tarjeta de regalo.' : 'Recibimos tu pago correctamente.'} Aquí está el resumen de tu pedido ${orderNumber}.`;
+  const opening = giftRedemption
+    ? 'Canjeaste tu tarjeta de regalo.'
+    : balanceRedemption
+      ? 'Pagaste tu pedido con el saldo de tu tarjeta de regalo.'
+      : 'Recibimos tu pago correctamente.';
+  const codesLabel = cardCount > 1 ? 'estos son tus códigos' : 'este es tu código';
+  const intro = !giftPurchase
+    ? `${opening} Aquí está el resumen de tu pedido ${orderNumber}.`
+    : giftCount > 0 && balanceCount === 0
+      ? `${opening} Gracias por regalar la Agenda Numerológica 2027: ${codesLabel} y la postal para entregarlo.
+         Tu pedido es el ${orderNumber}; el resumen va más abajo.`
+      : `${opening} Gracias por regalar Numerología Cotidiana: ${codesLabel} de regalo para compartir.
+         Tu pedido es el ${orderNumber}; el resumen va más abajo.`;
   const body = `
     <p style="margin:0 0 14px;">${intro}</p>
     ${giftRedemption ? giftRedemptionBlock(now) : ''}
     ${giftCardsBlock(data, now)}
+    ${giftBalancesBlock(data)}
+    ${giftBalanceRemainderBlock(data)}
     ${customerBlock(data)}
     <div style="height:1px;background:${BRAND.border};margin:18px 0;"></div>
     ${itemsTable(data)}
@@ -485,11 +601,15 @@ export function renderOrderConfirmation(
     ${data.requiresShipping ? `<p style="margin:18px 0 0;color:${BRAND.muted};font-size:13px;">Te avisaremos cuando tu pedido físico sea enviado.</p>` : ''}
   `;
 
+  const cardsReady = cardCount > 1 ? 'Tus tarjetas de regalo están listas' : 'Tu tarjeta de regalo está lista';
+  const remainder = !!data.giftBalanceRemainder;
   const subject = giftRedemption
     ? `🎁 Tu regalo va en camino — pedido ${data.number}`
     : giftPurchase
-      ? `🎁 ${giftCount > 1 ? 'Tus tarjetas de regalo están listas' : 'Tu tarjeta de regalo está lista'} — pedido ${data.number}`
-      : `Confirmación de tu pedido ${data.number}`;
+      ? `🎁 ${cardsReady} — pedido ${data.number}`
+      : remainder
+        ? `🎁 Confirmación de tu pedido ${data.number}: te quedó saldo`
+        : `Confirmación de tu pedido ${data.number}`;
 
   return {
     subject,
@@ -497,8 +617,12 @@ export function renderOrderConfirmation(
       preheader: giftRedemption
         ? `Tu regalo va en camino — pedido ${data.number}`
         : giftPurchase
-          ? `Tu código de regalo y la postal para entregarlo — pedido ${data.number}`
-          : `Gracias por tu compra — pedido ${data.number}`,
+          ? giftCount > 0 && balanceCount === 0
+            ? `Tu código de regalo y la postal para entregarlo — pedido ${data.number}`
+            : `${cardCount > 1 ? 'Tus códigos' : 'Tu código'} de regalo para compartir — pedido ${data.number}`
+          : remainder
+            ? `Te quedó saldo: va en un código nuevo — pedido ${data.number}`
+            : `Gracias por tu compra — pedido ${data.number}`,
       heading: giftRedemption
         ? '¡Tu regalo va en camino!'
         : giftPurchase
@@ -531,16 +655,30 @@ export function renderOrderNotification(
   const pendingReports = data.pendingReports ?? [];
 
   const giftCards = data.giftCards ?? [];
+  const giftBalances = data.giftBalances ?? [];
   const giftRedemption = isGiftCode(data.discountCode) && parseFloat(data.totalAmount) === 0;
+  const balanceUsed = isGiftBalanceCode(data.discountCode);
+  const balanceRedemption = balanceUsed && parseFloat(data.totalAmount) === 0;
 
   const facts = [
     giftRedemption
       ? '<strong>Canje de tarjeta de regalo</strong> (ya se cobró cuando se compró la tarjeta)'
-      : `Pago: ${esc(PROVIDER_LABEL[data.provider] ?? data.provider)}${data.isTest ? ' (prueba)' : ''}`,
+      : balanceRedemption
+        ? '<strong>Pagado completo con saldo de tarjeta de regalo</strong> (ya se cobró cuando se compró la tarjeta)'
+        : `Pago: ${esc(PROVIDER_LABEL[data.provider] ?? data.provider)}${data.isTest ? ' (prueba)' : ''}`,
+    balanceUsed && !balanceRedemption
+      ? `Usó <strong>${money(data.discountAmount, data.currency)}</strong> de saldo de tarjeta de regalo`
+      : '',
+    data.giftBalanceRemainder
+      ? `Le sobraron <strong>${money(data.giftBalanceRemainder.amount, data.currency)}</strong> de saldo: se le emitió un código nuevo (va en el correo del cliente)`
+      : '',
     data.requiresShipping ? '<strong>Requiere envío</strong>' : 'Solo digital',
     data.requiresInvoice ? '<strong>Pidió factura (CFDI)</strong>' : '',
     giftCards.length
       ? `<strong>${plural(giftCards.length, 'tarjeta de regalo emitida', 'tarjetas de regalo emitidas')}</strong> (los códigos van en el correo de quien compró)`
+      : '',
+    giftBalances.length
+      ? `<strong>${plural(giftBalances.length, 'tarjeta de saldo emitida', 'tarjetas de saldo emitidas')}</strong> (los códigos van en el correo de quien compró)`
       : '',
     data.downloads.length ? plural(data.downloads.length, 'descarga generada', 'descargas generadas') : '',
     reports.length ? plural(reports.length, 'reporte listo', 'reportes listos') : '',
@@ -560,7 +698,7 @@ export function renderOrderNotification(
     ${customerBlock(data)}
     <ul style="margin:14px 0 0;padding-left:18px;font-size:14px;color:${BRAND.text};">${facts}</ul>
     <div style="height:1px;background:${BRAND.border};margin:18px 0;"></div>
-    ${itemsTable(data)}
+    ${itemsTable(data, { maskCodes: true })}
     ${addressBlock(data.shippingAddress)}
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 4px;">
       <tr><td><a href="${data.adminUrl}" style="display:inline-block;background-color:${BRAND.purple};background-image:none;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:11px 20px;border-radius:10px;">Ver pedido en el admin</a></td></tr>
@@ -573,6 +711,101 @@ export function renderOrderNotification(
       preheader: `${who} compró ${plural(data.items.length, 'producto', 'productos')} por ${total}`,
       heading: 'Nuevo pedido pagado',
       accent: BRAND.purple,
+      body,
+      footer: 'Aviso interno. Si respondes a este correo, la respuesta le llega al cliente.',
+    }),
+  };
+}
+
+/**
+ * Aviso interno: un pedido se cobró pero NO se entregó porque la tarjeta de
+ * regalo con que se pagó ya no estaba libre. Lleva el motivo y qué hacer.
+ */
+export function renderOrderHeldNotification(data: OrderHeldEmailData): { subject: string; html: string } {
+  const total = money(data.totalAmount, data.currency);
+  const who = data.customerName || data.customerEmail;
+  const reason = esc(data.reasonText);
+
+  const body = `
+    ${
+      data.isTest
+        ? `<p style="margin:0 0 14px;padding:10px 14px;background:#fef2f2;border-left:3px solid ${BRAND.red};border-radius:6px;font-size:13px;color:${BRAND.red};"><strong>Pedido de prueba:</strong> se pagó en modo sandbox o simulado, no hubo cobro real.</p>`
+        : ''
+    }
+    <p style="margin:0 0 14px;padding:12px 14px;background:#fef2f2;border-left:3px solid ${BRAND.red};border-radius:6px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+      <strong>El pedido ${esc(data.number)} se cobró (${total}) pero no se entregó.</strong> ${reason}
+      No se activó ningún producto, no hay descargas ni reportes y no se le escribió al cliente.
+    </p>
+    <p style="margin:0 0 14px;"><strong>Qué hacer:</strong> reembolsar lo cobrado desde ${esc(PROVIDER_LABEL[data.provider] ?? data.provider)}${data.paymentId ? ` (pago <strong>${esc(data.paymentId)}</strong>)` : ''} o entregar a mano (por ejemplo, con una venta de oficina en cortesía) y avisarle al cliente.</p>
+    ${customerBlock(data)}
+    <div style="height:1px;background:${BRAND.border};margin:18px 0;"></div>
+    ${itemsTable(data, { maskCodes: true })}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 4px;">
+      <tr><td><a href="${data.adminUrl}" style="display:inline-block;background-color:${BRAND.purple};background-image:none;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:11px 20px;border-radius:10px;">Ver pedido en el admin</a></td></tr>
+    </table>
+  `;
+
+  return {
+    subject: `${data.isTest ? '[PRUEBA] ' : ''}Pedido retenido ${data.number} · cobrado ${total} sin entregar · ${who}`,
+    html: layout({
+      preheader: data.latePaymentReason
+        ? `Se cobró ${total} más de una semana después de cancelado el pedido: revisar`
+        : `Se cobró ${total} pero la tarjeta de regalo ya no estaba libre: revisar`,
+      heading: 'Pedido cobrado y retenido',
+      accent: BRAND.red,
+      body,
+      footer: 'Aviso interno. Si respondes a este correo, la respuesta le llega al cliente.',
+    }),
+  };
+}
+
+const REVOKE_STATUS_LABEL: Record<string, string> = {
+  refunded: 'se reembolsó',
+  charged_back: 'tuvo un contracargo',
+  in_mediation: 'entró en disputa (mediación)',
+};
+
+/**
+ * Aviso interno: el pago de un pedido que emitió tarjetas de regalo se
+ * reembolsó o se disputó, y se desactivaron sus códigos sin usar. Los códigos
+ * van enmascarados.
+ */
+export function renderGiftRevocationNotification(data: GiftRevocationEmailData): { subject: string; html: string } {
+  const status = REVOKE_STATUS_LABEL[data.paymentStatus] ?? `cambió a ${data.paymentStatus}`;
+  const row = (left: string, right: string) =>
+    `<tr><td style="padding:6px 0;border-bottom:1px solid ${BRAND.border};font-size:14px;font-family:monospace;">${left}</td><td align="right" style="padding:6px 0;border-bottom:1px solid ${BRAND.border};font-size:14px;">${right}</td></tr>`;
+  const deactivated = data.deactivated.length
+    ? `<p style="margin:16px 0 4px;"><strong>Se desactivaron (${data.deactivated.length}):</strong></p>
+       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${data.deactivated
+         .map((entry) => row(esc(maskGiftCode(entry.code)), entry.amount ? money(entry.amount, data.currency) : 'Agenda 2027'))
+         .join('')}</table>`
+    : `<p style="margin:16px 0 4px;">No quedaba ningún código sin usar que desactivar.</p>`;
+  const spent = data.spent.length
+    ? `<p style="margin:16px 0 4px;"><strong>Ya se habían gastado (${data.spent.length}):</strong></p>
+       <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${data.spent
+         .map((entry) => row(esc(maskGiftCode(entry.code)), `${money(entry.amount, data.currency)} en ${esc(entry.orderNumber)}`))
+         .join('')}</table>
+       <p style="margin:8px 0 0;font-size:13px;color:${BRAND.muted};">Lo ya gastado no se puede desactivar: revisa esos pedidos si hace falta.</p>`
+    : '';
+
+  const body = `
+    <p style="margin:0 0 14px;padding:12px 14px;background:#fef2f2;border-left:3px solid ${BRAND.red};border-radius:6px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+      <strong>El pago del pedido ${esc(data.number)} ${status}</strong> (pago ${esc(data.paymentId)}). Ese pedido emitió tarjetas de regalo: se desactivaron las que no se habían usado, incluidos los remanentes de saldo que salieron de ellas.
+    </p>
+    <p style="margin:0 0 4px;">Cliente: ${esc(data.customerName || data.customerEmail)} · ${esc(data.customerEmail)}</p>
+    ${deactivated}
+    ${spent}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 4px;">
+      <tr><td><a href="${data.adminUrl}" style="display:inline-block;background-color:${BRAND.purple};background-image:none;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:11px 20px;border-radius:10px;">Ver pedido en el admin</a></td></tr>
+    </table>
+  `;
+
+  return {
+    subject: `Tarjetas de regalo desactivadas · pedido ${data.number} ${status}`,
+    html: layout({
+      preheader: `${data.deactivated.length} desactivadas, ${data.spent.length} ya gastadas`,
+      heading: 'Tarjetas de regalo desactivadas',
+      accent: BRAND.red,
       body,
       footer: 'Aviso interno. Si respondes a este correo, la respuesta le llega al cliente.',
     }),

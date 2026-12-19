@@ -6,7 +6,7 @@ import { toMinor } from './money';
 import { getShippingOptions, resolveShippingRate } from './shipping';
 import { effectivePrice } from './sale-price';
 import { effectiveMaxPerOrder } from './order-limits';
-import { couponBaseMinor } from './coupon-base';
+import { couponBaseMinor, thresholdSubtotalMinor } from './coupon-base';
 import type { CheckoutInput } from './validation';
 import { askNumerathumTrialDiscount } from './numerathum-trial-discount';
 import {
@@ -19,10 +19,17 @@ import {
   GIFT_CODE_MESSAGES,
   giftCodeProblem,
   giftCoverageMinor,
-  giftMaxPerOrder,
   giftShippingMinor,
   isGiftCode,
 } from './gift-code';
+import { GIFT_HOLD_MESSAGES, giftCodeAvailability, pendingHolderOf } from './gift-hold';
+import {
+  GIFT_BALANCE_MESSAGES,
+  giftBalanceCoverageMinor,
+  giftBalanceOfRow,
+  giftCardsMaxPerOrder,
+  isGiftBalanceCode,
+} from './gift-balance';
 
 export type PricedLine = {
   productId: string;
@@ -151,9 +158,9 @@ export async function priceLines(items: CartItemInput[]): Promise<{
   for (const [productId, qty] of qtyByProduct) {
     const row = rows.find((r) => r.productId === productId);
     // Físicos: tope fijo por pedido (1, o el propio del producto) aunque la BD diga otra cosa.
-    // La tarjeta de regalo trae su propio tope, aunque el admin lo deje vacío.
+    // Las tarjetas de regalo traen su propio tope, aunque el admin lo deje vacío.
     const max = row
-      ? giftMaxPerOrder(row.slug, effectiveMaxPerOrder(row.type, row.maxPerOrder, productId))
+      ? giftCardsMaxPerOrder(row.slug, effectiveMaxPerOrder(row.type, row.maxPerOrder, productId))
       : null;
     if (max != null && qty > max) {
       throw new PricingError(
@@ -177,7 +184,7 @@ export async function priceCart(input: CheckoutInput): Promise<Quote> {
   let discountCode: string | null = null;
   let coversStandardShipping = false;
   if (input.discountCode) {
-    const applied = await applyDiscount(input.discountCode, subtotalMinor, lines, input.email);
+    const applied = await applyDiscount(input.discountCode, lines, input.email);
     discountMinor = applied.amountMinor;
     discountCode = applied.code;
     coversStandardShipping = applied.freeShipping;
@@ -185,7 +192,9 @@ export async function priceCart(input: CheckoutInput): Promise<Quote> {
 
   const taxableBase = Math.max(0, subtotalMinor - discountMinor);
 
-  // Envío (solo si hay físicos y se eligió tarifa)
+  // Envío (solo si hay físicos y se eligió tarifa). El envío gratis por monto
+  // no cuenta las tarjetas de regalo del carrito.
+  const freeShippingBaseMinor = thresholdSubtotalMinor(lines);
   let shippingMinor = 0;
   let shippingMethod: string | null = null;
   const shippingCountry = input.shippingAddress?.country ?? null;
@@ -193,14 +202,14 @@ export async function priceCart(input: CheckoutInput): Promise<Quote> {
     throw new PricingError('Por el momento, los productos físicos solo se envían dentro de México.');
   }
   if (requiresShipping && input.shippingRateId) {
-    const rate = await resolveShippingRate(input.shippingRateId, shippingCountry, subtotalMinor);
+    const rate = await resolveShippingRate(input.shippingRateId, shippingCountry, freeShippingBaseMinor);
     if (!rate) throw new PricingError('El método de envío seleccionado no es válido.');
     shippingMinor = rate.amountMinor;
     shippingMethod = rate.name;
     // Tarjeta de regalo: el envío estándar ya está pagado. Si hubiera una
     // tarifa más cara y se elige, solo se cobra la diferencia.
     if (coversStandardShipping && shippingMinor > 0) {
-      const options = await getShippingOptions(shippingCountry, subtotalMinor);
+      const options = await getShippingOptions(shippingCountry, freeShippingBaseMinor);
       shippingMinor = giftShippingMinor(shippingMinor, options.map((option) => option.amountMinor));
     }
   } else if (requiresShipping && !input.shippingRateId) {
@@ -235,8 +244,8 @@ export async function previewDiscount(
   code: string,
   email?: string | null,
 ): Promise<AppliedDiscount> {
-  const { lines, subtotalMinor } = await priceLines(items);
-  return applyDiscount(code, subtotalMinor, lines, email);
+  const { lines } = await priceLines(items);
+  return applyDiscount(code, lines, email);
 }
 
 export type AppliedDiscount = {
@@ -244,6 +253,8 @@ export type AppliedDiscount = {
   amountMinor: number;
   /** El código también cubre el envío estándar (tarjeta de regalo). */
   freeShipping: boolean;
+  /** Tarjeta de saldo: el saldo completo del código (lo que sobre se emite en un código nuevo). */
+  balanceMinor?: number;
 };
 
 /** Veces que un correo ya usó el cupón en pedidos pagados. */
@@ -263,12 +274,12 @@ async function redemptionsByEmail(code: string, email: string): Promise<number> 
 
 async function applyDiscount(
   code: string,
-  subtotalMinor: number,
   lines: PricedLine[],
   email?: string | null,
 ): Promise<AppliedDiscount> {
   const normalized = code.trim().toUpperCase();
-  if (isGiftCode(normalized)) return applyGiftCode(normalized, lines);
+  if (isGiftCode(normalized)) return applyGiftCode(normalized, lines, email);
+  if (isGiftBalanceCode(normalized)) return applyGiftBalance(normalized, lines, email);
   const [row] = await db
     .select()
     .from(discountCodes)
@@ -295,8 +306,9 @@ async function applyDiscount(
       );
     }
   }
-  // El mínimo siempre se evalúa contra el subtotal del carrito.
-  if (row.minSubtotal && subtotalMinor < toMinor(row.minSubtotal)) {
+  // El mínimo se evalúa contra el subtotal del carrito sin las tarjetas de
+  // regalo (que no se pueden usar para alcanzarlo).
+  if (row.minSubtotal && thresholdSubtotalMinor(lines) < toMinor(row.minSubtotal)) {
     throw new PricingError('El subtotal no alcanza el mínimo del cupón.');
   }
 
@@ -327,13 +339,39 @@ async function applyDiscount(
  * el envío estándar. Lo demás del carrito (otra agenda, otros productos, la
  * propia tarjeta de regalo) se paga normal.
  */
-async function applyGiftCode(code: string, lines: PricedLine[]): Promise<AppliedDiscount> {
+/**
+ * Una tarjeta de regalo con sus usos agotados puede estar solo apartada por un
+ * pedido pendiente: se avisa distinto, y si el pedido es del mismo correo vale
+ * (el checkout le pasa el apartado al pedido nuevo).
+ */
+async function giftCodeRowStatus(code: string, email?: string | null) {
   const [row] = await db.select().from(discountCodes).where(eq(discountCodes.code, code)).limit(1);
-  const problem = giftCodeProblem(row);
+  const holder = row && giftCodeProblem(row) === 'used' ? await pendingHolderOf(db, code) : null;
+  return { row, problem: giftCodeAvailability(row, holder?.customerEmail ?? null, email) };
+}
+
+async function applyGiftCode(code: string, lines: PricedLine[], email?: string | null): Promise<AppliedDiscount> {
+  const { problem } = await giftCodeRowStatus(code, email);
+  if (problem === 'held') throw new PricingError(GIFT_HOLD_MESSAGES.held);
   if (problem) throw new PricingError(GIFT_CODE_MESSAGES[problem]);
   const amountMinor = giftCoverageMinor(lines);
   if (amountMinor == null) throw new PricingError(GIFT_CODE_MESSAGES.needsAgenda);
   return { code, amountMinor, freeShipping: true };
+}
+
+/**
+ * Código de una tarjeta de saldo: paga, hasta su saldo, los productos que lo
+ * aceptan (no la Agenda 2027, los paquetes, el libro ni las tarjetas de regalo).
+ * El envío y lo demás del carrito se pagan normal.
+ */
+async function applyGiftBalance(code: string, lines: PricedLine[], email?: string | null): Promise<AppliedDiscount> {
+  const { row, problem } = await giftCodeRowStatus(code, email);
+  if (problem === 'held') throw new PricingError(GIFT_HOLD_MESSAGES.held);
+  if (problem || !row) throw new PricingError(GIFT_BALANCE_MESSAGES[problem ?? 'invalid']);
+  const balanceMinor = giftBalanceOfRow(row);
+  const amountMinor = giftBalanceCoverageMinor(lines, balanceMinor);
+  if (amountMinor == null) throw new PricingError(GIFT_BALANCE_MESSAGES.notInCart);
+  return { code, amountMinor, freeShipping: false, balanceMinor };
 }
 
 /**
