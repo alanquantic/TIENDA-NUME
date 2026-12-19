@@ -8,6 +8,7 @@ import { config } from '@/lib/config';
 import { CouponForm } from '@/components/admin/coupon-form';
 import { CouponEmailLimit } from '@/components/admin/coupon-email-limit';
 import { isGiftCode } from '@/lib/gift-code';
+import { isGiftBalanceCode } from '@/lib/gift-balance';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,8 +18,9 @@ export default async function AdminCoupons() {
   const allRows = await db.select().from(discountCodes).orderBy(desc(discountCodes.createdAt));
   // Los códigos de las tarjetas de regalo viven en la misma tabla, pero no son
   // cupones: se listan aparte para que no se mezclen ni se borren por error.
-  const rows = allRows.filter((row) => !isGiftCode(row.code));
+  const rows = allRows.filter((row) => !isGiftCode(row.code) && !isGiftBalanceCode(row.code));
   const giftRows = allRows.filter((row) => isGiftCode(row.code));
+  const balanceRows = allRows.filter((row) => isGiftBalanceCode(row.code));
   const productList = await db
     .select({ id: products.id, name: products.name })
     .from(products)
@@ -108,8 +110,10 @@ export default async function AdminCoupons() {
           </summary>
           <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
             Cada código vale por una Agenda 2027 con envío estándar y se genera solo al pagarse una
-            tarjeta de regalo. Para cancelar una tarjeta (por ejemplo, si se reembolsa su compra),
-            edítala y desactívala. No cambies su descuento ni su producto.
+            tarjeta de regalo. Un código aparece como canjeado desde que alguien lo aparta en un
+            pedido; si ese pedido no se paga, vuelve a quedar libre. Para cancelar una tarjeta (por
+            ejemplo, si se reembolsa su compra), edítala y desactívala. No cambies su descuento ni
+            su producto.
           </p>
           <ul className="mt-3 divide-y divide-[hsl(var(--border))] text-sm">
             {giftRows.map((c) => (
@@ -129,6 +133,53 @@ export default async function AdminCoupons() {
                   </span>
                   <span className="text-[hsl(var(--muted-foreground))]">
                     {fmtDate.format(c.createdAt)}
+                  </span>
+                  <Link
+                    href={adminHref(`/cupones/${c.id}/editar`)}
+                    className="text-[hsl(var(--primary))] hover:underline"
+                  >
+                    Editar
+                  </Link>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {balanceRows.length > 0 && (
+        <details className="rounded-xl border border-[hsl(var(--border))] p-4">
+          <summary className="cursor-pointer font-medium">
+            Tarjetas de saldo emitidas ({balanceRows.length}) ·{' '}
+            {balanceRows.filter((c) => c.timesRedeemed > 0).length} usadas
+          </summary>
+          <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
+            Cada código es saldo de un solo uso (su monto es el descuento) y se genera al pagarse una
+            tarjeta de saldo o, con lo que sobró, al pagarse un pedido que usó saldo. Un código
+            aparece como usado desde que alguien lo aparta en un pedido; si ese pedido no se paga,
+            vuelve a quedar libre. Para cancelar uno (por ejemplo, si se reembolsa su compra),
+            edítalo y desactívalo. No cambies su monto, su alcance ni su número de usos.
+          </p>
+          <ul className="mt-3 divide-y divide-[hsl(var(--border))] text-sm">
+            {balanceRows.map((c) => (
+              <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                <span>
+                  <span className="font-mono">{c.code}</span> · {formatDecimal(c.value, config.currency)}
+                </span>
+                <span className="flex items-center gap-4">
+                  <span
+                    className={
+                      c.timesRedeemed > 0
+                        ? 'text-[hsl(var(--muted-foreground))]'
+                        : c.isActive
+                          ? 'text-green-600'
+                          : 'text-amber-600'
+                    }
+                  >
+                    {c.timesRedeemed > 0 ? 'Usada' : c.isActive ? 'Sin usar' : 'Desactivada'}
+                  </span>
+                  <span className="text-[hsl(var(--muted-foreground))]">
+                    {c.expiresAt ? `vence ${fmtDate.format(c.expiresAt)}` : fmtDate.format(c.createdAt)}
                   </span>
                   <Link
                     href={adminHref(`/cupones/${c.id}/editar`)}

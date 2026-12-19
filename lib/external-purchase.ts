@@ -5,6 +5,8 @@
 // El envío vive en `lib/external-hooks.ts` (ese sí es server-only).
 
 import type { PlanPeriod } from './numerathum-plans';
+import { GIFT_CODE_ANALYTICS_LABEL, isGiftCode } from './gift-code';
+import { GIFT_BALANCE_ANALYTICS_LABEL, isGiftBalanceCode } from './gift-balance';
 import {
   accessForProduct,
   type ExternalHookGroup,
@@ -209,6 +211,17 @@ export type ItemLike = {
   totalAmount: string;
 };
 
+/**
+ * El código de una tarjeta de regalo (agenda o saldo) es al portador: a los
+ * sistemas externos solo llega su etiqueta. Los demás cupones pasan tal cual
+ * (Numerathum, por ejemplo, reconoce sus códigos de prueba).
+ */
+export function externalDiscountCode(code: string | null): string | null {
+  if (isGiftCode(code)) return GIFT_CODE_ANALYTICS_LABEL;
+  if (isGiftBalanceCode(code)) return GIFT_BALANCE_ANALYTICS_LABEL;
+  return code;
+}
+
 function toIso(v: Date | string | null): string | null {
   if (!v) return null;
   return v instanceof Date ? v.toISOString() : v;
@@ -318,7 +331,7 @@ export function buildPurchasePayload(input: {
       paidAt: toIso(order.paidAt),
       subtotalAmount: order.subtotalAmount,
       discountAmount: order.discountAmount,
-      discountCode: order.discountCode,
+      discountCode: externalDiscountCode(order.discountCode),
       shippingAmount: order.shippingAmount,
       taxAmount: order.taxAmount,
       totalAmount: order.totalAmount,

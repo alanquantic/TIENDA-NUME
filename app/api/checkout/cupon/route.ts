@@ -23,13 +23,19 @@ export async function POST(req: Request) {
   }
 
   try {
-    const { code, amountMinor, freeShipping } = await previewDiscount(
+    const { code, amountMinor, freeShipping, balanceMinor } = await previewDiscount(
       parsed.data.items,
       parsed.data.code,
       parsed.data.email,
     );
     // freeShipping: la tarjeta de regalo también cubre el envío estándar.
-    return NextResponse.json({ code, discountMinor: amountMinor, freeShipping });
+    // balanceMinor: saldo completo de una tarjeta de saldo (para avisar lo que sobra).
+    return NextResponse.json({
+      code,
+      discountMinor: amountMinor,
+      freeShipping,
+      ...(balanceMinor != null ? { balanceMinor } : {}),
+    });
   } catch (err) {
     if (err instanceof PricingError) {
       return NextResponse.json({ error: err.message }, { status: 409 });

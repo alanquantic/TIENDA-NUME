@@ -21,7 +21,15 @@ import { ArithmaxLicenseDetails } from '@/components/arithmax-license-details';
 import { ProductRecommendations } from '@/components/product-recommendations';
 import { discountPercent, effectivePrice } from '@/lib/sale-price';
 import { effectiveMaxPerOrder } from '@/lib/order-limits';
-import { GIFT_AGENDA_SLUG, GIFT_CODE_EXPIRES_LABEL, giftMaxPerOrder } from '@/lib/gift-code';
+import { GIFT_AGENDA_SLUG, GIFT_CODE_EXPIRES_LABEL } from '@/lib/gift-code';
+import {
+  GIFT_BALANCE_BONUS_PCT,
+  GIFT_BALANCE_BONUS_UNTIL_LABEL,
+  GIFT_BALANCE_SLUG,
+  GIFT_BALANCE_VALID_MONTHS,
+  giftBalanceBonusActive,
+  giftCardsMaxPerOrder,
+} from '@/lib/gift-balance';
 import { giftPairOffer } from '@/lib/navidad';
 import { formatDecimal, formatMoney } from '@/lib/money';
 import { readVariationAttributes } from '@/lib/variations';
@@ -463,7 +471,7 @@ export default async function ProductPage({ params }: { params: { slug: string }
 
         <div>
           <span className="text-xs uppercase tracking-wide text-[hsl(var(--muted-foreground))]">
-            {product.slug === GIFT_AGENDA_SLUG
+            {product.slug === GIFT_AGENDA_SLUG || product.slug === GIFT_BALANCE_SLUG
               ? 'Tarjeta de regalo'
               : product.type === 'digital'
                 ? 'Producto digital'
@@ -531,7 +539,7 @@ export default async function ProductPage({ params }: { params: { slug: string }
               image={images[0] ?? null}
               currency={product.currency}
               variants={variantOptions}
-              maxPerOrder={giftMaxPerOrder(
+              maxPerOrder={giftCardsMaxPerOrder(
                 product.slug,
                 effectiveMaxPerOrder(product.type, product.maxPerOrder, product.id),
               )}
@@ -578,8 +586,32 @@ export default async function ProductPage({ params }: { params: { slug: string }
             </div>
           )}
 
+          {product.slug === GIFT_BALANCE_SLUG && (
+            <div className="mt-6 space-y-2 text-sm leading-relaxed text-[hsl(var(--muted-foreground))]">
+              {giftBalanceBonusActive() && (
+                <p className="text-base text-[hsl(var(--foreground))]">
+                  🎁 <strong>Te bonificamos un {GIFT_BALANCE_BONUS_PCT} % más de saldo</strong> en
+                  compras hasta el {GIFT_BALANCE_BONUS_UNTIL_LABEL}: por $1,000 recibes $1,150 para
+                  gastar en la tienda.
+                </p>
+              )}
+              <p>
+                Al pagar verás en pantalla y recibirás por correo un <strong>código de saldo</strong>{' '}
+                por cada tarjeta. Quien lo reciba lo escribe en el campo de cupón al pagar.
+              </p>
+              <p>
+                Sirve para cualquier producto excepto la Agenda 2027 (física o digital), los
+                paquetes, el libro y otras tarjetas de regalo; el envío se paga aparte. Cada código se
+                usa una sola vez: si la compra usa menos que el saldo, lo que sobra llega en un código
+                nuevo. Vigencia de {GIFT_BALANCE_VALID_MONTHS} meses desde la compra. No aplican
+                cupones.
+              </p>
+            </div>
+          )}
+
           {product.type === 'digital' &&
             product.slug !== GIFT_AGENDA_SLUG &&
+            product.slug !== GIFT_BALANCE_SLUG &&
             (['licencia-software-arithmax-3-anos', 'licencia-software-arithmax-1-ano'].includes(
               product.slug,
             ) ? (

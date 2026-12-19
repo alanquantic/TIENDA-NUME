@@ -6,21 +6,13 @@ import { parseOrderFilters } from '@/lib/admin/order-filters';
 import { itemsForOrders } from '@/lib/admin/order-items';
 import { ITEM_KIND_LABEL, isTestOrder } from '@/lib/admin/order-kinds';
 import { orderConditions } from '@/lib/admin/order-query';
+import { orderExportStatusLabel } from '@/lib/admin/order-status-label';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /** Tope de filas por archivo; con filtros de fecha sobra. */
 const MAX_ROWS = 10000;
-
-const STATUS_LABEL: Record<string, string> = {
-  pending: 'Pendiente',
-  paid: 'Pagado',
-  fulfilled: 'Entregado',
-  cancelled: 'Cancelado',
-  refunded: 'Reembolsado',
-  partially_refunded: 'Reembolso parcial',
-};
 
 const fmtDate = new Intl.DateTimeFormat('sv-SE', {
   dateStyle: 'short',
@@ -60,7 +52,7 @@ export async function GET(req: Request) {
     lines.push([
       o.number,
       fmtDate.format(o.createdAt),
-      STATUS_LABEL[o.status] ?? o.status,
+      orderExportStatusLabel(o),
       isTestOrder(o) ? 'Sí' : 'No',
       `${o.customerFirstName ?? ''} ${o.customerLastName ?? ''}`.trim(),
       o.customerEmail,

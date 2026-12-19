@@ -5,7 +5,7 @@ import { config } from './config';
 import { adminHref } from './admin-path';
 import { initialMondayJobs, syncMondayOrder } from './monday/sync';
 import { cartForOrder, cartRecoveryUrl, markCartNotified, markCartPurchased } from './abandoned-carts';
-import { sendOrderConfirmation, sendOrderFailed, sendOrderNotification } from './email';
+import { sendOrderConfirmation, sendOrderFailed, sendOrderHeldNotification, sendOrderNotification } from './email';
 import type { EmailAddress, OrderEmailData } from './email-templates';
 import { isTestPayment } from './payments/test-payment';
 import { isProtectedUrl, pdfPasswordFor } from './protected-files';
@@ -27,14 +27,24 @@ import {
 import { orderOriginOf, type OrderActor } from './external-purchase';
 import { logAdminAction } from './office/audit';
 import { officeSystemFor } from './office/systems';
-import {
-  GiftCodeAlreadyRedeemedError,
-  giftCardLinks,
-  isGiftCode,
-  isGiftRedemption,
-  issuedGiftCards,
-} from './gift-code';
+import { giftCardLinks, isGiftRedemption, issuedGiftCards } from './gift-code';
 import { issueGiftCodes } from './gift-issue';
+import {
+  giftBalanceBonusAt,
+  giftBalanceCard,
+  isGiftBalanceCode,
+  isGiftBalanceRedemption,
+  issuedGiftBalances,
+  type IssuedGiftBalance,
+} from './gift-balance';
+import { issueGiftBalanceRemainder, issueGiftBalances } from './gift-balance-issue';
+import {
+  giftCodeHoldOf,
+  settleGiftCodeOnPayment,
+  withGiftHoldTransfer,
+  withoutGiftCodeHold,
+} from './gift-hold';
+import { acceptsPayment, paymentHoldOf, paymentHoldReasonText } from './payment-hold';
 import {
   adminAuditLog,
   categories,
@@ -198,6 +208,11 @@ async function productInfoFor(
 type FulfillMeta = {
   paymentIntentId?: string | null;
   customerId?: string | null;
+  /**
+   * El aviso viene de un pago confirmado con la pasarela: si el pedido ya se
+   * había cancelado (el pago llegó tarde), también se procesa.
+   */
+  latePayment?: boolean;
 };
 
 export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Promise<void> {
@@ -210,8 +225,26 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
       .for('update');
 
     if (!order) throw new Error(`Pedido ${orderId} no encontrado`);
-    if (order.status !== 'pending') {
+    // Pendiente, o cancelado con un pago confirmado que llegó tarde (y que no
+    // quedó ya retenido por un aviso anterior).
+    if (!acceptsPayment(order, { latePayment: meta.latePayment })) {
       return null;
+    }
+    const now = new Date();
+
+    // Decide si se entrega o queda retenido: pago tardío fuera de margen, o
+    // tarjeta de regalo (agenda o saldo) que ya no está libre. Casi siempre la
+    // tarjeta quedó apartada al crear el pedido y ya está consumida; un pedido
+    // sin apartado la consume ahora (y un pago gana contra un apartado sin
+    // pagar). Ver `settleGiftCodeOnPayment`.
+    const gift = await settleGiftCodeOnPayment(tx, order, { paymentId: meta.paymentIntentId, now });
+    if (gift.kind === 'held') {
+      const hold = paymentHoldOf(gift.order.metadata);
+      console.error(
+        `[retenido] el pedido ${order.number} se cobró y no se entregó: ${hold ? paymentHoldReasonText(hold) : 'sin motivo'}`,
+      );
+      const heldItems = await tx.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+      return { kind: 'held' as const, held: gift.order, items: heldItems };
     }
 
     // Se usa la fila YA actualizada (status 'paid', paidAt) para el correo y los
@@ -220,10 +253,12 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
       .update(orders)
       .set({
         status: 'paid',
-        paidAt: new Date(),
+        paidAt: now,
+        // Un pago tardío revive el pedido cancelado.
+        cancelledAt: null,
         externalPaymentIntentId: meta.paymentIntentId ?? order.externalPaymentIntentId,
         externalCustomerId: meta.customerId ?? order.externalCustomerId,
-        updatedAt: new Date(),
+        updatedAt: now,
       })
       .where(eq(orders.id, orderId))
       .returning();
@@ -234,13 +269,54 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
     // transacción que marca el pago. Un aviso repetido de la pasarela ya no
     // encuentra el pedido en 'pending' y no vuelve a pasar por aquí.
     const giftCards = await issueGiftCodes(tx, items, issuedGiftCards(paidOrder.metadata));
+    // Tarjetas de saldo: igual, un código por unidad con su saldo (y bonificación).
+    const paidAt = paidOrder.paidAt ?? new Date();
+    // La bonificación se compara con la fecha del pedido, salvo en un pago
+    // tardío de un pedido cancelado (`order` aún trae el estado anterior).
+    const giftBalances = await issueGiftBalances(
+      tx,
+      items,
+      issuedGiftBalances(paidOrder.metadata),
+      paidAt,
+      giftBalanceBonusAt(order, paidAt),
+    );
+
+    // Saldo: lo que no se usó sale en un código nuevo con el mismo vencimiento.
+    const giftBalanceRemainder: IssuedGiftBalance | null =
+      gift.code && gift.row && isGiftBalanceCode(gift.code)
+        ? await issueGiftBalanceRemainder(tx, {
+            code: gift.code,
+            row: gift.row,
+            usedAmount: order.discountAmount,
+            now: paidAt,
+            metadata: paidOrder.metadata,
+          })
+        : null;
+
+    // Cupón normal: cuenta un uso al pagarse (no se aparta).
+    if (order.discountCode && !gift.code) {
+      await tx
+        .update(discountCodes)
+        .set({ timesRedeemed: sql`${discountCodes.timesRedeemed} + 1` })
+        .where(eq(discountCodes.code, order.discountCode));
+    }
 
     // Durable outbox: written atomically with the payment, before any external calls.
     const mondayJobs = initialMondayJobs(paidOrder, items);
-    const metadataPatch = { ...mondayJobs, ...(giftCards.length ? { giftCards } : {}) };
-    if (Object.keys(metadataPatch).length) {
+    const metadataPatch = {
+      ...mondayJobs,
+      ...(giftCards.length ? { giftCards } : {}),
+      ...(giftBalances.length ? { giftBalances } : {}),
+      ...(giftBalanceRemainder ? { giftBalanceRemainder } : {}),
+    };
+    // El apartado ya es definitivo: la marca se borra (así ninguna cancelación
+    // posterior lo devolvería).
+    // Si se le quitó el apartado a un pedido sin pagar, queda anotado aquí también.
+    const hadHold = !!giftCodeHoldOf(paidOrder.metadata);
+    if (Object.keys(metadataPatch).length || hadHold || gift.transfer) {
+      const base = withoutGiftCodeHold(paidOrder.metadata);
       await tx.update(orders).set({
-        metadata: { ...(paidOrder.metadata as Record<string, unknown>), ...metadataPatch },
+        metadata: { ...(gift.transfer ? withGiftHoldTransfer(base, gift.transfer) : base), ...metadataPatch },
       }).where(eq(orders.id, orderId));
     }
 
@@ -285,51 +361,32 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
       }
     }
 
-    if (order.discountCode) {
-      const giftCode = isGiftCode(order.discountCode);
-      // Una tarjeta de regalo se canjea una sola vez: solo cuenta si sigue libre.
-      const redeemed = await tx
-        .update(discountCodes)
-        .set({ timesRedeemed: sql`${discountCodes.timesRedeemed} + 1` })
-        .where(
-          giftCode
-            ? and(
-                eq(discountCodes.code, order.discountCode),
-                sql`${discountCodes.timesRedeemed} < coalesce(${discountCodes.maxRedemptions}, 1)`,
-              )
-            : eq(discountCodes.code, order.discountCode),
-        )
-        .returning({ code: discountCodes.code });
-      if (giftCode && redeemed.length === 0) {
-        // Dos canjes al mismo tiempo: el que no pagó nada se cancela entero
-        // (la transacción se revierte). Si hubo cobro por otros productos, el
-        // pedido se entrega y queda el aviso para revisarlo.
-        if (Number(order.totalAmount) === 0) throw new GiftCodeAlreadyRedeemedError();
-        console.error(
-          `[regalo] el pedido ${order.number} se pagó con una tarjeta de regalo que ya estaba canjeada`,
-        );
-      }
-    }
-
-    return { order: paidOrder, items, links, giftCards };
+    return { kind: 'paid' as const, order: paidOrder, items, links, giftCards, giftBalances, giftBalanceRemainder };
   });
 
   // Runs on duplicate payment notifications too; stock/downloads remain untouched.
   await syncMondayOrder(orderId);
   if (!result) return;
+  if (result.kind === 'held') {
+    // Cobrado pero retenido: sin entrega, sin correo al cliente; aviso al equipo.
+    await notifyOrderHeld(result.held, result.items);
+    return;
+  }
 
-  const { order, items, links, giftCards } = result;
+  const { order, items, links, giftCards, giftBalances, giftBalanceRemainder } = result;
   // Métricas de carrito abandonado; nunca debe frenar la entrega.
   await markCartPurchased(order).catch((err) =>
     console.error('[fulfillment] no se pudo cerrar el carrito', order.number, err),
   );
   // Compra a la API de Conversiones de Meta (mismo event_id que el Pixel). Solo
   // con consentimiento de publicidad y nunca para pagos de prueba. El canje de
-  // una tarjeta de regalo tampoco: esa venta se contó al comprarse la tarjeta.
+  // una tarjeta de regalo (o un pedido pagado completo con saldo) tampoco: esa
+  // venta se contó al comprarse la tarjeta.
   if (
     storedMetaContext(order.metadata)?.adConsent &&
     !isTestPayment(order) &&
-    !isGiftRedemption(order)
+    !isGiftRedemption(order) &&
+    !isGiftBalanceRedemption(order)
   ) {
     await sendMetaEvents([buildPurchaseEvent(order, items, { appUrl: config.appUrl })]).catch((err) =>
       console.error('[fulfillment] no se pudo mandar la compra a Meta', order.number, err),
@@ -380,6 +437,8 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
     pendingReports: pendingAiReports,
     notes,
     giftCards: giftCards.map((card) => giftCardLinks(card.code, config.appUrl)),
+    giftBalances: giftBalances.map(giftBalanceCard),
+    giftBalanceRemainder: giftBalanceRemainder ? giftBalanceCard(giftBalanceRemainder) : null,
   };
   await sendOrderConfirmation(emailData, order.id);
   await sendOrderNotification({
@@ -526,5 +585,45 @@ export async function notifyOrderFailed(orderId: string): Promise<void> {
       type: item.type,
     })),
     totalAmount: order.totalAmount,
+  }, order.id);
+}
+
+/**
+ * Aviso al equipo de un pedido cobrado que quedó retenido (su tarjeta de regalo
+ * ya no estaba libre al confirmarse el pago). No se le escribe al cliente: el
+ * equipo decide si reembolsa o entrega a mano.
+ */
+async function notifyOrderHeld(order: Order, items: OrderItem[]): Promise<void> {
+  const hold = paymentHoldOf(order.metadata);
+  await sendOrderHeldNotification({
+    number: order.number,
+    customerName: `${order.customerFirstName ?? ''} ${order.customerLastName ?? ''}`.trim(),
+    customerEmail: order.customerEmail,
+    customerPhone: order.customerPhone,
+    currency: order.currency,
+    items: items.map((item) => ({
+      name: item.name,
+      variantName: item.variantName,
+      quantity: item.quantity,
+      totalAmount: item.totalAmount,
+      type: item.type,
+    })),
+    subtotalAmount: order.subtotalAmount,
+    discountAmount: order.discountAmount,
+    discountCode: order.discountCode,
+    shippingAmount: order.shippingAmount,
+    taxAmount: order.taxAmount,
+    totalAmount: order.totalAmount,
+    requiresShipping: order.requiresShipping,
+    shippingMethod: order.shippingMethod,
+    shippingAddress: (order.shippingAddress as EmailAddress | null) ?? null,
+    downloads: [],
+    adminUrl: `${config.appUrl}${adminHref(`/pedidos/${order.id}`)}`,
+    provider: order.provider,
+    isTest: isTestPayment(order),
+    requiresInvoice: order.requiresInvoice,
+    paymentId: hold?.paymentId ?? order.externalPaymentIntentId,
+    reasonText: hold ? paymentHoldReasonText(hold) : 'Sin motivo registrado.',
+    latePaymentReason: hold?.reason === 'late-payment',
   }, order.id);
 }

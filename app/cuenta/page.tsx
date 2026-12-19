@@ -12,6 +12,7 @@ import {
   orders,
 } from '@/lib/db/schema';
 import { formatDecimal } from '@/lib/money';
+import { paymentHoldOf } from '@/lib/payment-hold';
 import { displayNameOf, isEmailVerified, type NumeMembershipTier } from '@/lib/nume-auth';
 import { getSessionUser } from '@/lib/nume-session';
 import { isProtectedUrl, pdfPasswordFor } from '@/lib/protected-files';
@@ -224,11 +225,18 @@ export default async function AccountPage() {
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
-                    <span
-                      className={`rounded-full px-3 py-1 text-xs font-semibold ${STATUS_STYLES[order.status] ?? 'bg-[hsl(var(--muted))]'}`}
-                    >
-                      {STATUS_LABELS[order.status] ?? order.status}
-                    </span>
+                    {paymentHoldOf(order.metadata) ? (
+                      // Cobrado pero retenido (tarjeta de regalo no disponible o pago muy tardío): el equipo lo resuelve.
+                      <span className={`rounded-full px-3 py-1 text-xs font-semibold ${STATUS_STYLES.pending}`}>
+                        En revisión
+                      </span>
+                    ) : (
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${STATUS_STYLES[order.status] ?? 'bg-[hsl(var(--muted))]'}`}
+                      >
+                        {STATUS_LABELS[order.status] ?? order.status}
+                      </span>
+                    )}
                     <span className="font-semibold">
                       {formatDecimal(order.totalAmount, order.currency)}
                     </span>

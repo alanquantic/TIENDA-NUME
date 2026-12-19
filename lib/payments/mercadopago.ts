@@ -108,7 +108,13 @@ export function getMpPayment(mode: PaymentMode, paymentId: string): Promise<MpPa
   return mpFetch<MpPayment>(mode, `/v1/payments/${encodeURIComponent(paymentId)}`);
 }
 
-export type MpPaymentSummary = MpPayment & { date_of_expiration: string | null };
+export type MpPaymentSummary = MpPayment & {
+  date_of_expiration: string | null;
+  /** ticket (OXXO y otras tiendas), atm, bank_transfer (SPEI), credit_card… */
+  payment_type_id?: string;
+  /** Detalle del estado; una ficha vencida queda `cancelled` con `expired`. */
+  status_detail?: string;
+};
 
 /** Pagos asociados a un pedido (external_reference), del más reciente al más viejo. */
 export async function searchMpPaymentsForOrder(

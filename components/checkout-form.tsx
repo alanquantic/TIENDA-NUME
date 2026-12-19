@@ -10,6 +10,8 @@ import { reportsForSlug, type ReportKey } from '@/lib/report-catalog';
 import { REGIMEN_FISCAL, USO_CFDI } from '@/lib/sat-catalog';
 import { analyticsCouponLabel } from '@/lib/trial-discount';
 import { giftShippingMinor } from '@/lib/gift-code';
+import { giftBalanceRemainderMinor } from '@/lib/gift-balance';
+import { thresholdSubtotalMinor } from '@/lib/coupon-base';
 
 type BillingInput = {
   rfc: string;
@@ -152,6 +154,8 @@ export function CheckoutForm({
     discountMinor: number;
     /** Tarjeta de regalo: además del descuento cubre el envío estándar. */
     freeShipping: boolean;
+    /** Tarjeta de saldo: su saldo completo (lo que no se use se emite en un código nuevo). */
+    balanceMinor: number | null;
   } | null>(null);
   const giftCodeTried = useRef(false);
   const [couponError, setCouponError] = useState<string | null>(null);
@@ -249,6 +253,10 @@ export function CheckoutForm({
     (item) => item.type === 'physical' || physicalSlugs.has(item.slug),
   );
   const subtotalMinor = items.reduce((s, i) => s + toMinor(i.priceAmount) * i.quantity, 0);
+  // El envío gratis por monto no cuenta las tarjetas de regalo (igual que el servidor).
+  const freeShippingBaseMinor = thresholdSubtotalMinor(
+    items.map((i) => ({ slug: i.slug, totalMinor: toMinor(i.priceAmount) * i.quantity })),
+  );
 
   const applicableRates = useMemo(
     () =>
@@ -269,12 +277,17 @@ export function CheckoutForm({
   function ratePriceMinor(r: ShippingRateDTO): number {
     const base = toMinor(r.amount);
     const freeOver = r.freeOverAmount ? toMinor(r.freeOverAmount) : null;
-    return freeOver !== null && subtotalMinor >= freeOver ? 0 : base;
+    return freeOver !== null && freeShippingBaseMinor >= freeOver ? 0 : base;
   }
 
   // Con tarjeta de regalo el envío estándar ya está pagado; de una tarifa más
   // cara solo se cobra la diferencia (el servidor hace la misma cuenta).
   const giftShipping = appliedCoupon?.freeShipping === true;
+  // Tarjeta de saldo: paga solo los productos que la aceptan; lo que sobre llega en un código nuevo.
+  const giftBalance = appliedCoupon?.balanceMinor != null;
+  const balanceLeftMinor = appliedCoupon?.balanceMinor != null
+    ? giftBalanceRemainderMinor(appliedCoupon.balanceMinor, appliedCoupon.discountMinor)
+    : 0;
   function chargedRateMinor(r: ShippingRateDTO): number {
     const price = ratePriceMinor(r);
     return giftShipping ? giftShippingMinor(price, applicableRates.map(ratePriceMinor)) : price;
@@ -308,6 +321,7 @@ export function CheckoutForm({
           code: data.code,
           discountMinor: data.discountMinor,
           freeShipping: data.freeShipping === true,
+          balanceMinor: typeof data.balanceMinor === 'number' ? data.balanceMinor : null,
         });
         setDiscountCode(data.code);
       } else {
@@ -877,15 +891,22 @@ export function CheckoutForm({
           </section>
         )}
 
-        <section className="space-y-2">
-          <h2 className="text-xl font-semibold">Cupón</h2>
+        {/* Enmascarada en Clarity: un código de tarjeta de regalo es dinero al portador. */}
+        <section data-clarity-mask="true" className="space-y-2">
+          <h2 className="text-xl font-semibold">Cupón o tarjeta de regalo</h2>
           {appliedCoupon ? (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-green-600/40 bg-green-600/10 px-3 py-2.5 text-sm">
               <span>
-                ✓ {giftShipping ? 'Tarjeta de regalo' : 'Cupón'} <strong>{appliedCoupon.code}</strong>{' '}
-                {giftShipping ? 'aplicada' : 'aplicado'}:{' '}
+                ✓ {giftShipping || giftBalance ? 'Tarjeta de regalo' : 'Cupón'} <strong>{appliedCoupon.code}</strong>{' '}
+                {giftShipping || giftBalance ? 'aplicada' : 'aplicado'}:{' '}
                 <strong>-{formatMoney(appliedCoupon.discountMinor, currency)}</strong>
                 {giftShipping ? ' y envío estándar incluido' : ''}
+                {giftBalance && balanceLeftMinor > 0 ? (
+                  <>
+                    . Te sobran <strong>{formatMoney(balanceLeftMinor, currency)}</strong>: al
+                    confirmarse el pago te llegan en un código nuevo.
+                  </>
+                ) : null}
               </span>
               <button
                 type="button"
@@ -898,7 +919,7 @@ export function CheckoutForm({
           ) : (
             <div className="flex gap-2">
               <input
-                placeholder="Código de descuento (opcional)"
+                placeholder="Código de descuento o de tarjeta de regalo (opcional)"
                 value={discountCode}
                 onChange={(e) => {
                   setDiscountCode(e.target.value.toUpperCase());
@@ -1050,7 +1071,9 @@ export function CheckoutForm({
           <Row label="Subtotal" value={formatMoney(subtotalMinor, currency)} />
           {appliedCoupon && (
             <Row
-              label={giftShipping ? 'Tarjeta de regalo' : `Descuento (${appliedCoupon.code})`}
+              label={
+                giftShipping || giftBalance ? 'Tarjeta de regalo' : `Descuento (${appliedCoupon.code})`
+              }
               value={`-${formatMoney(appliedCoupon.discountMinor, currency)}`}
             />
           )}
