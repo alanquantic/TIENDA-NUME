@@ -1,6 +1,7 @@
 import { config } from './config';
 import { formatDecimal } from './money';
 import { GIFT_CODE_EXPIRES_LABEL, isGiftCode, type GiftCardLinks } from './gift-code';
+import { isGiftBalanceCode, type GiftBalanceCard } from './gift-balance';
 
 // Paleta de tienda.numerologia-cotidiana.com en HEX para correo (los clientes no leen variables CSS).
 const BRAND = {
@@ -69,6 +70,10 @@ export type OrderEmailData = {
   notes?: string[];
   /** Códigos de las tarjetas de regalo compradas en este pedido (solo para quien compra). */
   giftCards?: GiftCardLinks[];
+  /** Códigos de saldo comprados en este pedido (solo para quien compra). */
+  giftBalances?: GiftBalanceCard[];
+  /** Código nuevo con lo que sobró del saldo usado en este pedido (solo para quien compra). */
+  giftBalanceRemainder?: GiftBalanceCard | null;
 };
 
 // Aviso interno al equipo: el mismo pedido + datos para operarlo.
@@ -179,7 +184,9 @@ function itemsTable(data: OrderEmailData): string {
       ? totalRow(
           isGiftCode(data.discountCode)
             ? `Tarjeta de regalo (${esc(data.discountCode!)})`
-            : `Descuento${data.discountCode ? ` (${esc(data.discountCode)})` : ''}`,
+            : isGiftBalanceCode(data.discountCode)
+              ? `Saldo de tarjeta de regalo (${esc(data.discountCode!)})`
+              : `Descuento${data.discountCode ? ` (${esc(data.discountCode)})` : ''}`,
           `- ${money(data.discountAmount, data.currency)}`,
           false,
           BRAND.green,
@@ -362,6 +369,56 @@ function giftCardsBlock(data: OrderEmailData): string {
     </table>`;
 }
 
+// Tarjetas de saldo: el código y su saldo. Solo va en el correo de quien compra.
+function giftBalanceCodeRow(card: GiftBalanceCard, label: string, currency: string): string {
+  return `
+      <tr><td style="padding:14px;border:1px solid ${BRAND.border};border-radius:10px;">
+        <div style="font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:${BRAND.muted};">${esc(label)}</div>
+        <div style="margin:4px 0 6px;font-family:'Courier New',Courier,monospace;font-size:18px;font-weight:700;color:${BRAND.purple};">${esc(card.code)}</div>
+        <div style="font-size:15px;color:${BRAND.text};">Saldo: <strong>${money(card.amount, currency)}</strong> · vence el ${esc(card.expiresLabel)}</div>
+      </td></tr>
+      <tr><td style="height:10px;line-height:10px;font-size:0;">&nbsp;</td></tr>`;
+}
+
+const GIFT_BALANCE_HOW_TO =
+  'Se usa escribiéndolo en el campo de cupón al pagar en la tienda. Paga cualquier producto excepto la Agenda 2027, los paquetes, el libro y otras tarjetas de regalo; el envío se paga aparte. Si una compra usa menos que el saldo, lo que sobra llega en un código nuevo.';
+
+function giftBalancesBlock(data: OrderEmailData): string {
+  const cards = data.giftBalances ?? [];
+  if (cards.length === 0) return '';
+  const many = cards.length > 1;
+  const rows = cards
+    .map((card, index) => giftBalanceCodeRow(card, `${many ? `Tarjeta ${index + 1} · ` : ''}Código de saldo`, data.currency))
+    .join('');
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 4px;">
+      <tr><td style="font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:${BRAND.muted};padding-bottom:8px;">${many ? 'Tus tarjetas de regalo' : 'Tu tarjeta de regalo'}</td></tr>
+      <tr><td style="padding:12px 14px;background:${BRAND.noteBg};border-left:3px solid ${BRAND.noteBorder};border-radius:6px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+        🎁 ${esc(GIFT_BALANCE_HOW_TO)}
+      </td></tr>
+      <tr><td style="height:10px;line-height:10px;font-size:0;">&nbsp;</td></tr>
+      ${rows}
+      <tr><td style="font-size:13px;line-height:1.6;color:${BRAND.muted};">
+        Nosotros no le escribimos a quien recibe el regalo: tú le compartes el código.
+        Cada código se usa una sola vez. Cuídalo como si fuera efectivo.
+      </td></tr>
+    </table>`;
+}
+
+function giftBalanceRemainderBlock(data: OrderEmailData): string {
+  const card = data.giftBalanceRemainder;
+  if (!card) return '';
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 4px;">
+      <tr><td style="font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:${BRAND.muted};padding-bottom:8px;">Te quedó saldo</td></tr>
+      <tr><td style="padding:12px 14px;background:${BRAND.noteBg};border-left:3px solid ${BRAND.noteBorder};border-radius:6px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+        🎁 Tu tarjeta de regalo ya quedó usada en este pedido. Lo que sobró está en este código nuevo: úsalo igual, en el campo de cupón al pagar.
+      </td></tr>
+      <tr><td style="height:10px;line-height:10px;font-size:0;">&nbsp;</td></tr>
+      ${giftBalanceCodeRow(card, 'Código con tu saldo restante', data.currency)}
+    </table>`;
+}
+
 function notesBlock(data: OrderEmailData): string {
   const notes = data.notes ?? [];
   if (notes.length === 0) return '';
@@ -385,13 +442,22 @@ function notesBlock(data: OrderEmailData): string {
 export function renderOrderConfirmation(data: OrderEmailData): { subject: string; html: string } {
   // Canje de una tarjeta de regalo: no hubo pago de quien recibe la agenda.
   const giftRedemption = isGiftCode(data.discountCode) && parseFloat(data.totalAmount) === 0;
+  // Pagado completo con saldo de una tarjeta: tampoco hubo cobro.
+  const balanceRedemption = isGiftBalanceCode(data.discountCode) && parseFloat(data.totalAmount) === 0;
+  const opening = giftRedemption
+    ? 'Canjeaste tu tarjeta de regalo.'
+    : balanceRedemption
+      ? 'Pagaste tu pedido con el saldo de tu tarjeta de regalo.'
+      : 'Recibimos tu pago correctamente.';
   const body = `
-    <p style="margin:0 0 14px;">${giftRedemption ? 'Canjeaste tu tarjeta de regalo.' : 'Recibimos tu pago correctamente.'} Aquí está el resumen de tu pedido <strong style="color:${BRAND.purple};">${esc(data.number)}</strong>.</p>
+    <p style="margin:0 0 14px;">${opening} Aquí está el resumen de tu pedido <strong style="color:${BRAND.purple};">${esc(data.number)}</strong>.</p>
     ${customerBlock(data)}
     <div style="height:1px;background:${BRAND.border};margin:18px 0;"></div>
     ${itemsTable(data)}
     ${addressBlock(data.shippingAddress)}
     ${giftCardsBlock(data)}
+    ${giftBalancesBlock(data)}
+    ${giftBalanceRemainderBlock(data)}
     ${reportsBlock(data)}
     ${pendingReportsBlock(data)}
     ${downloadsBlock(data)}
@@ -433,16 +499,30 @@ export function renderOrderNotification(
   const pendingReports = data.pendingReports ?? [];
 
   const giftCards = data.giftCards ?? [];
+  const giftBalances = data.giftBalances ?? [];
   const giftRedemption = isGiftCode(data.discountCode) && parseFloat(data.totalAmount) === 0;
+  const balanceUsed = isGiftBalanceCode(data.discountCode);
+  const balanceRedemption = balanceUsed && parseFloat(data.totalAmount) === 0;
 
   const facts = [
     giftRedemption
       ? '<strong>Canje de tarjeta de regalo</strong> (ya se cobró cuando se compró la tarjeta)'
-      : `Pago: ${esc(PROVIDER_LABEL[data.provider] ?? data.provider)}${data.isTest ? ' (prueba)' : ''}`,
+      : balanceRedemption
+        ? '<strong>Pagado completo con saldo de tarjeta de regalo</strong> (ya se cobró cuando se compró la tarjeta)'
+        : `Pago: ${esc(PROVIDER_LABEL[data.provider] ?? data.provider)}${data.isTest ? ' (prueba)' : ''}`,
+    balanceUsed && !balanceRedemption
+      ? `Usó <strong>${money(data.discountAmount, data.currency)}</strong> de saldo de tarjeta de regalo`
+      : '',
+    data.giftBalanceRemainder
+      ? `Le sobraron <strong>${money(data.giftBalanceRemainder.amount, data.currency)}</strong> de saldo: se le emitió un código nuevo (va en el correo del cliente)`
+      : '',
     data.requiresShipping ? '<strong>Requiere envío</strong>' : 'Solo digital',
     data.requiresInvoice ? '<strong>Pidió factura (CFDI)</strong>' : '',
     giftCards.length
       ? `<strong>${plural(giftCards.length, 'tarjeta de regalo emitida', 'tarjetas de regalo emitidas')}</strong> (los códigos van en el correo de quien compró)`
+      : '',
+    giftBalances.length
+      ? `<strong>${plural(giftBalances.length, 'tarjeta de saldo emitida', 'tarjetas de saldo emitidas')}</strong> (los códigos van en el correo de quien compró)`
       : '',
     data.downloads.length ? plural(data.downloads.length, 'descarga generada', 'descargas generadas') : '',
     reports.length ? plural(reports.length, 'reporte listo', 'reportes listos') : '',

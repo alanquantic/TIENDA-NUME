@@ -36,6 +36,15 @@ import {
 } from './gift-code';
 import { issueGiftCodes } from './gift-issue';
 import {
+  GIFT_BALANCE_MESSAGES,
+  giftBalanceCard,
+  isGiftBalanceCode,
+  isGiftBalanceRedemption,
+  issuedGiftBalances,
+  type IssuedGiftBalance,
+} from './gift-balance';
+import { issueGiftBalances, redeemGiftBalance } from './gift-balance-issue';
+import {
   adminAuditLog,
   categories,
   digitalAssets,
@@ -234,10 +243,73 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
     // transacción que marca el pago. Un aviso repetido de la pasarela ya no
     // encuentra el pedido en 'pending' y no vuelve a pasar por aquí.
     const giftCards = await issueGiftCodes(tx, items, issuedGiftCards(paidOrder.metadata));
+    // Tarjetas de saldo: igual, un código por unidad con su saldo (y bonificación).
+    const paidAt = paidOrder.paidAt ?? new Date();
+    const giftBalances = await issueGiftBalances(
+      tx,
+      items,
+      issuedGiftBalances(paidOrder.metadata),
+      paidAt,
+      order.createdAt,
+    );
+
+    // Cupón o código de regalo con el que se pagó (parte de) el pedido.
+    let giftBalanceRemainder: IssuedGiftBalance | null = null;
+    let giftBalanceConflict = false;
+    if (order.discountCode && isGiftBalanceCode(order.discountCode)) {
+      // Saldo: se usa una sola vez; lo que sobre sale en un código nuevo.
+      const redemption = await redeemGiftBalance(
+        tx,
+        { discountCode: order.discountCode, discountAmount: order.discountAmount },
+        paidAt,
+      );
+      if (redemption.status === 'redeemed') {
+        giftBalanceRemainder = redemption.remainder;
+      } else {
+        // Dos pedidos a la vez con el mismo código (o se desactivó): el que no
+        // pagó nada se cancela entero. Si hubo cobro por lo demás, el pedido se
+        // entrega, no se emite remanente y queda marcado para revisarlo.
+        if (Number(order.totalAmount) === 0) throw new GiftCodeAlreadyRedeemedError(GIFT_BALANCE_MESSAGES.used);
+        giftBalanceConflict = true;
+        console.error(
+          `[saldo] el pedido ${order.number} se pagó con un saldo que ya estaba usado o desactivado`,
+        );
+      }
+    } else if (order.discountCode) {
+      const giftCode = isGiftCode(order.discountCode);
+      // Una tarjeta de regalo se canjea una sola vez: solo cuenta si sigue libre.
+      const redeemed = await tx
+        .update(discountCodes)
+        .set({ timesRedeemed: sql`${discountCodes.timesRedeemed} + 1` })
+        .where(
+          giftCode
+            ? and(
+                eq(discountCodes.code, order.discountCode),
+                sql`${discountCodes.timesRedeemed} < coalesce(${discountCodes.maxRedemptions}, 1)`,
+              )
+            : eq(discountCodes.code, order.discountCode),
+        )
+        .returning({ code: discountCodes.code });
+      if (giftCode && redeemed.length === 0) {
+        // Dos canjes al mismo tiempo: el que no pagó nada se cancela entero
+        // (la transacción se revierte). Si hubo cobro por otros productos, el
+        // pedido se entrega y queda el aviso para revisarlo.
+        if (Number(order.totalAmount) === 0) throw new GiftCodeAlreadyRedeemedError();
+        console.error(
+          `[regalo] el pedido ${order.number} se pagó con una tarjeta de regalo que ya estaba canjeada`,
+        );
+      }
+    }
 
     // Durable outbox: written atomically with the payment, before any external calls.
     const mondayJobs = initialMondayJobs(paidOrder, items);
-    const metadataPatch = { ...mondayJobs, ...(giftCards.length ? { giftCards } : {}) };
+    const metadataPatch = {
+      ...mondayJobs,
+      ...(giftCards.length ? { giftCards } : {}),
+      ...(giftBalances.length ? { giftBalances } : {}),
+      ...(giftBalanceRemainder ? { giftBalanceRemainder } : {}),
+      ...(giftBalanceConflict ? { giftBalanceConflict: true } : {}),
+    };
     if (Object.keys(metadataPatch).length) {
       await tx.update(orders).set({
         metadata: { ...(paidOrder.metadata as Record<string, unknown>), ...metadataPatch },
@@ -285,51 +357,27 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
       }
     }
 
-    if (order.discountCode) {
-      const giftCode = isGiftCode(order.discountCode);
-      // Una tarjeta de regalo se canjea una sola vez: solo cuenta si sigue libre.
-      const redeemed = await tx
-        .update(discountCodes)
-        .set({ timesRedeemed: sql`${discountCodes.timesRedeemed} + 1` })
-        .where(
-          giftCode
-            ? and(
-                eq(discountCodes.code, order.discountCode),
-                sql`${discountCodes.timesRedeemed} < coalesce(${discountCodes.maxRedemptions}, 1)`,
-              )
-            : eq(discountCodes.code, order.discountCode),
-        )
-        .returning({ code: discountCodes.code });
-      if (giftCode && redeemed.length === 0) {
-        // Dos canjes al mismo tiempo: el que no pagó nada se cancela entero
-        // (la transacción se revierte). Si hubo cobro por otros productos, el
-        // pedido se entrega y queda el aviso para revisarlo.
-        if (Number(order.totalAmount) === 0) throw new GiftCodeAlreadyRedeemedError();
-        console.error(
-          `[regalo] el pedido ${order.number} se pagó con una tarjeta de regalo que ya estaba canjeada`,
-        );
-      }
-    }
-
-    return { order: paidOrder, items, links, giftCards };
+    return { order: paidOrder, items, links, giftCards, giftBalances, giftBalanceRemainder };
   });
 
   // Runs on duplicate payment notifications too; stock/downloads remain untouched.
   await syncMondayOrder(orderId);
   if (!result) return;
 
-  const { order, items, links, giftCards } = result;
+  const { order, items, links, giftCards, giftBalances, giftBalanceRemainder } = result;
   // Métricas de carrito abandonado; nunca debe frenar la entrega.
   await markCartPurchased(order).catch((err) =>
     console.error('[fulfillment] no se pudo cerrar el carrito', order.number, err),
   );
   // Compra a la API de Conversiones de Meta (mismo event_id que el Pixel). Solo
   // con consentimiento de publicidad y nunca para pagos de prueba. El canje de
-  // una tarjeta de regalo tampoco: esa venta se contó al comprarse la tarjeta.
+  // una tarjeta de regalo (o un pedido pagado completo con saldo) tampoco: esa
+  // venta se contó al comprarse la tarjeta.
   if (
     storedMetaContext(order.metadata)?.adConsent &&
     !isTestPayment(order) &&
-    !isGiftRedemption(order)
+    !isGiftRedemption(order) &&
+    !isGiftBalanceRedemption(order)
   ) {
     await sendMetaEvents([buildPurchaseEvent(order, items, { appUrl: config.appUrl })]).catch((err) =>
       console.error('[fulfillment] no se pudo mandar la compra a Meta', order.number, err),
@@ -380,6 +428,8 @@ export async function fulfillOrder(orderId: string, meta: FulfillMeta = {}): Pro
     pendingReports: pendingAiReports,
     notes,
     giftCards: giftCards.map((card) => giftCardLinks(card.code, config.appUrl)),
+    giftBalances: giftBalances.map(giftBalanceCard),
+    giftBalanceRemainder: giftBalanceRemainder ? giftBalanceCard(giftBalanceRemainder) : null,
   };
   await sendOrderConfirmation(emailData, order.id);
   await sendOrderNotification({

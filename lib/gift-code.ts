@@ -189,8 +189,8 @@ export function giftCardLinks(code: string, appUrl: string): GiftCardLinks {
 
 /** Dos canjes simultáneos del mismo código: el segundo no se entrega. */
 export class GiftCodeAlreadyRedeemedError extends Error {
-  constructor() {
-    super(GIFT_CODE_MESSAGES.used);
+  constructor(message: string = GIFT_CODE_MESSAGES.used) {
+    super(message);
     this.name = 'GiftCodeAlreadyRedeemedError';
   }
 }

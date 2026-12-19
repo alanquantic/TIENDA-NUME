@@ -28,7 +28,8 @@ import { REGIMEN_FISCAL, USO_CFDI } from '@/lib/sat-catalog';
 import { orderOriginOf } from '@/lib/external-purchase';
 import { OFFICE_PAYMENT_LABEL, type OfficePaymentMethod } from '@/lib/office/order-input';
 import { OFFICE_SYSTEM_LABEL, isOfficeSystem } from '@/lib/office/systems';
-import { giftCardsForAdmin } from '@/lib/gift-admin';
+import { giftBalancesForAdmin, giftCardsForAdmin } from '@/lib/gift-admin';
+import { giftBalanceExpiryLabel } from '@/lib/gift-balance';
 
 export const dynamic = 'force-dynamic';
 
@@ -129,7 +130,7 @@ export default async function OrderDetail({ params }: { params: { id: string } }
     .innerJoin(orderItems, eq(downloadGrants.orderItemId, orderItems.id))
     .where(eq(downloadGrants.orderId, order.id));
 
-  const gift = await giftCardsForAdmin(order);
+  const [gift, balance] = await Promise.all([giftCardsForAdmin(order), giftBalancesForAdmin(order)]);
 
   const addr = (order.shippingAddress ?? null) as Address | null;
   const billing = (order.billingInfo ?? null) as Billing | null;
@@ -179,7 +180,84 @@ export default async function OrderDetail({ params }: { params: { id: string } }
               .
             </p>
           )}
+          {balance.usedHere && (
+            <div className="mt-2 space-y-1 text-sm">
+              <p>
+                Pagó {formatDecimal(balance.usedHere.used, order.currency)} con saldo de una tarjeta de
+                regalo
+                {balance.usedHere.origin ? (
+                  <>
+                    {' '}
+                    {balance.usedHere.origin.kind === 'purchase'
+                      ? 'comprada en el pedido'
+                      : 'que sobró del pedido'}{' '}
+                    <Link
+                      href={adminHref(`/pedidos/${balance.usedHere.origin.id}`)}
+                      className="underline underline-offset-4"
+                    >
+                      {balance.usedHere.origin.number}
+                    </Link>
+                  </>
+                ) : null}
+                .
+              </p>
+              {balance.usedHere.remainder && (
+                <p>
+                  Le sobraron {formatDecimal(balance.usedHere.remainder.amount, order.currency)}: se
+                  emitió el código <span className="font-mono">{balance.usedHere.remainder.code}</span>{' '}
+                  (vence el {giftBalanceExpiryLabel(balance.usedHere.remainder.expiresAt)}).
+                </p>
+              )}
+              {balance.usedHere.conflict && (
+                <p className="text-amber-600">
+                  ⚠ Al confirmarse el pago, este código ya se había usado en otro pedido (o estaba
+                  desactivado). El pedido se entregó con el descuento, pero no se emitió remanente.
+                  Revisa el caso.
+                </p>
+              )}
+            </div>
+          )}
         </Card>
+
+        {balance.issued.length > 0 && (
+          <Card title="Tarjetas de saldo de este pedido" wide>
+            <ul className="space-y-2 text-sm">
+              {balance.issued.map((card) => (
+                <li key={card.code} className="flex flex-wrap justify-between gap-2">
+                  <span>
+                    <span className="font-mono">{card.code}</span> ·{' '}
+                    {formatDecimal(card.amount, order.currency)}
+                    {card.paid && card.paid !== card.amount
+                      ? ` (pagó ${formatDecimal(card.paid, order.currency)})`
+                      : ''}{' '}
+                    · vence el {giftBalanceExpiryLabel(card.expiresAt)}
+                  </span>
+                  {card.redeemedBy ? (
+                    <span>
+                      Usó {formatDecimal(card.redeemedBy.used, order.currency)} en{' '}
+                      <Link href={adminHref(`/pedidos/${card.redeemedBy.id}`)} className="underline underline-offset-4">
+                        {card.redeemedBy.number}
+                      </Link>
+                      {card.redeemedBy.remainder
+                        ? ` · sobró ${formatDecimal(card.redeemedBy.remainder.amount, order.currency)} (${card.redeemedBy.remainder.code})`
+                        : ''}
+                    </span>
+                  ) : card.active ? (
+                    <span className="text-green-600">Sin usar</span>
+                  ) : (
+                    <span className="text-amber-600">Desactivada</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-sm text-[hsl(var(--muted-foreground))]">
+              Cada código es saldo de un solo uso para la tienda (no paga la Agenda 2027, los
+              paquetes, el libro ni otras tarjetas). Lo que sobra de una compra se emite en un código
+              nuevo. Para cancelar una tarjeta (por ejemplo, si se reembolsa este pedido), desactiva
+              su código en Cupones.
+            </p>
+          </Card>
+        )}
 
         {gift.issued.length > 0 && (
           <Card title="Tarjetas de regalo de este pedido" wide>

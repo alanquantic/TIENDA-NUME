@@ -82,8 +82,39 @@ const giftSample: OrderEmailData = {
   giftCards: [giftCardLinks('TARJETA-BCDFG-HJKLM-23456', config.appUrl)],
 };
 
+// Compra de una tarjeta de saldo y uso de saldo con remanente (códigos de ejemplo: no existen en la base).
+const balanceSample: OrderEmailData = {
+  ...sample,
+  items: [
+    {
+      name: 'Tarjeta de regalo Numerológica',
+      variantName: '$1,000',
+      quantity: 1,
+      totalAmount: '1000.00',
+      type: 'digital',
+    },
+  ],
+  subtotalAmount: '1000.00',
+  discountAmount: '0.00',
+  discountCode: null,
+  shippingAmount: '0.00',
+  taxAmount: '0.00',
+  totalAmount: '1000.00',
+  requiresShipping: false,
+  shippingMethod: null,
+  shippingAddress: null,
+  downloads: [],
+  reports: [],
+  giftBalances: [{ code: 'SALDO-BCDFG-HJKLM-23456', amount: '1150.00', expiresLabel: '19 de diciembre de 2027' }],
+};
+const balanceUseSample: OrderEmailData = {
+  ...sample,
+  discountCode: 'SALDO-BCDFG-HJKLM-23456',
+  giftBalanceRemainder: { code: 'SALDO-NPQRS-TVWXZ-34567', amount: '250.00', expiresLabel: '19 de diciembre de 2027' },
+};
+
 // Vista previa de los templates (protegida por el middleware de /api/admin/*).
-// Uso: /api/admin/email-preview?type=confirmation  |  ?type=failed  |  ?type=notification  |  ?type=regalo
+// Uso: /api/admin/email-preview?type=confirmation  |  ?type=failed  |  ?type=notification  |  ?type=regalo  |  ?type=saldo  |  ?type=saldo-uso
 export async function GET(req: Request) {
   const type = new URL(req.url).searchParams.get('type') ?? 'confirmation';
   const { html } =
@@ -99,7 +130,11 @@ export async function GET(req: Request) {
           })
         : type === 'regalo'
           ? renderOrderConfirmation(giftSample)
-          : renderOrderConfirmation(sample);
+          : type === 'saldo'
+            ? renderOrderConfirmation(balanceSample)
+            : type === 'saldo-uso'
+              ? renderOrderConfirmation(balanceUseSample)
+              : renderOrderConfirmation(sample);
   return new Response(html, {
     headers: { 'Content-Type': 'text/html; charset=utf-8' },
   });

@@ -21,6 +21,14 @@ import { ORDER_ACCESS_COOKIE, readOrderAccess } from '@/lib/order-access';
 import { analyticsCouponLabel } from '@/lib/trial-discount';
 import { config } from '@/lib/config';
 import { GiftCardCodes } from '@/components/gift-card-codes';
+import { GiftBalanceCodes } from '@/components/gift-balance-codes';
+import {
+  GIFT_BALANCE_BONUS_PCT,
+  giftBalanceCard,
+  giftBalanceRemainderOf,
+  isGiftBalanceRedemption,
+  issuedGiftBalances,
+} from '@/lib/gift-balance';
 import {
   GIFT_CODE_EXPIRES_LABEL,
   giftCardLinks,
@@ -116,6 +124,16 @@ export default async function SuccessPage() {
       : [];
   // Canje de una tarjeta: no hubo cobro; esa venta se contó al comprarse la tarjeta.
   const giftRedemption = !!order && isPaid && isGiftRedemption(order);
+  // Tarjetas de saldo compradas en este pedido y, si se pagó con saldo, lo que sobró.
+  const issuedBalances = order && isPaid ? issuedGiftBalances(order.metadata) : [];
+  const giftBalances = issuedBalances.map(giftBalanceCard);
+  const balanceHasBonus = issuedBalances.some(
+    (entry) => entry.paid != null && Number(entry.amount) > Number(entry.paid),
+  );
+  const giftBalanceRemainder =
+    order && isPaid ? giftBalanceRemainderOf(order.metadata) : null;
+  // Pagado completo con saldo: tampoco hubo cobro (la venta se contó con la tarjeta).
+  const balanceRedemption = !!order && isPaid && isGiftBalanceRedemption(order);
 
   // Prepara payload de purchase (dedup por order.number en el tracker).
   const purchaseItems: EcommerceItem[] =
@@ -159,7 +177,7 @@ export default async function SuccessPage() {
 
   return (
     <div data-clarity-mask="true" className="mx-auto max-w-2xl px-4 py-16">
-      {order && isPaid && !giftRedemption && purchaseItems.length > 0 ? (
+      {order && isPaid && !giftRedemption && !balanceRedemption && purchaseItems.length > 0 ? (
         <PurchaseTracker
           transactionId={order.number ?? order.id}
           currency={order.currency}
@@ -297,13 +315,58 @@ export default async function SuccessPage() {
         </section>
       )}
 
+      {order && giftBalances.length > 0 && (
+        <section className="mt-8 rounded-2xl border-2 border-[hsl(var(--primary))] bg-[hsl(var(--card))] p-5 shadow-xl shadow-[hsl(var(--primary))]/10 sm:p-6">
+          <h2 className="text-2xl font-bold tracking-tight">
+            🎁 {giftBalances.length > 1 ? 'Tus tarjetas de regalo' : 'Tu tarjeta de regalo'}
+          </h2>
+          <p className="mt-2 leading-relaxed">
+            {giftBalances.length > 1 ? 'Cada código es' : 'Tu código es'} saldo para comprar en la
+            tienda: se escribe en el campo de cupón al pagar. Paga cualquier producto{' '}
+            <strong>excepto la Agenda 2027, los paquetes, el libro y otras tarjetas de regalo</strong>;
+            el envío se paga aparte.
+          </p>
+          <GiftBalanceCodes cards={giftBalances} currency={order.currency} />
+          <p className="mt-4 text-sm leading-relaxed text-[hsl(var(--muted-foreground))]">
+            También te enviamos {giftBalances.length > 1 ? 'los códigos' : 'el código'} a{' '}
+            <strong>{order.customerEmail}</strong>. Nosotros no le escribimos a quien recibe el
+            regalo: tú le compartes el código. Cada código se usa una sola vez; si la compra usa
+            menos que el saldo, lo que sobra llega en un código nuevo. Cuídalo como si fuera
+            efectivo.
+            {balanceHasBonus ? ` El saldo ya incluye la bonificación del ${GIFT_BALANCE_BONUS_PCT} %.` : ''}
+          </p>
+        </section>
+      )}
+
+      {order && giftBalanceRemainder && (
+        <section className="mt-8 rounded-2xl border-2 border-[hsl(var(--primary))] bg-[hsl(var(--card))] p-5 shadow-xl shadow-[hsl(var(--primary))]/10 sm:p-6">
+          <h2 className="text-2xl font-bold tracking-tight">🎁 Te quedó saldo</h2>
+          <p className="mt-2 leading-relaxed">
+            Tu tarjeta de regalo ya quedó usada en este pedido. Lo que sobró está en este código
+            nuevo: úsalo igual, en el campo de cupón al pagar. También te lo enviamos a{' '}
+            <strong>{order.customerEmail}</strong>.
+          </p>
+          <GiftBalanceCodes
+            cards={[giftBalanceCard(giftBalanceRemainder)]}
+            currency={order.currency}
+            label="Código con tu saldo restante"
+          />
+        </section>
+      )}
+
       {order && !isClosed && (
         <section className="relative mt-10 overflow-hidden rounded-2xl border-2 border-[hsl(var(--primary))]/25 bg-[hsl(var(--card))] shadow-xl shadow-[hsl(var(--primary))]/10">
           <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-brand" />
           <div className="flex flex-col gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--primary-soft))]/50 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.2em] text-[hsl(var(--primary))]">
-                {giftRedemption ? 'Regalo canjeado' : isPaid ? 'Compra confirmada' : 'Pedido registrado'}
+                {giftRedemption
+                  ? 'Regalo canjeado'
+                  : balanceRedemption
+                    ? 'Pagado con saldo'
+                    : isPaid
+                      ? 'Compra confirmada'
+                      : 'Pedido registrado'}
               </p>
               <h2 className="mt-1 text-2xl font-bold tracking-tight">
                 {giftRedemption
@@ -315,7 +378,8 @@ export default async function SuccessPage() {
             </div>
             {isPaid ? (
               <span className="inline-flex w-fit items-center gap-2 rounded-full bg-[hsl(var(--primary))] px-3.5 py-1.5 text-sm font-bold text-[hsl(var(--primary-foreground))] shadow-sm">
-                <span aria-hidden="true">✓</span> {giftRedemption ? 'Pagado con tu regalo' : 'Pago aprobado'}
+                <span aria-hidden="true">✓</span>{' '}
+                {giftRedemption || balanceRedemption ? 'Pagado con tu regalo' : 'Pago aprobado'}
               </span>
             ) : (
               <span className="inline-flex w-fit items-center gap-2 rounded-full bg-amber-500 px-3.5 py-1.5 text-sm font-bold text-white shadow-sm">

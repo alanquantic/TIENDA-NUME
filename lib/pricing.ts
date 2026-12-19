@@ -19,10 +19,16 @@ import {
   GIFT_CODE_MESSAGES,
   giftCodeProblem,
   giftCoverageMinor,
-  giftMaxPerOrder,
   giftShippingMinor,
   isGiftCode,
 } from './gift-code';
+import {
+  GIFT_BALANCE_MESSAGES,
+  giftBalanceCoverageMinor,
+  giftBalanceOfRow,
+  giftCardsMaxPerOrder,
+  isGiftBalanceCode,
+} from './gift-balance';
 
 export type PricedLine = {
   productId: string;
@@ -151,9 +157,9 @@ export async function priceLines(items: CartItemInput[]): Promise<{
   for (const [productId, qty] of qtyByProduct) {
     const row = rows.find((r) => r.productId === productId);
     // Físicos: tope fijo por pedido (1, o el propio del producto) aunque la BD diga otra cosa.
-    // La tarjeta de regalo trae su propio tope, aunque el admin lo deje vacío.
+    // Las tarjetas de regalo traen su propio tope, aunque el admin lo deje vacío.
     const max = row
-      ? giftMaxPerOrder(row.slug, effectiveMaxPerOrder(row.type, row.maxPerOrder, productId))
+      ? giftCardsMaxPerOrder(row.slug, effectiveMaxPerOrder(row.type, row.maxPerOrder, productId))
       : null;
     if (max != null && qty > max) {
       throw new PricingError(
@@ -244,6 +250,8 @@ export type AppliedDiscount = {
   amountMinor: number;
   /** El código también cubre el envío estándar (tarjeta de regalo). */
   freeShipping: boolean;
+  /** Tarjeta de saldo: el saldo completo del código (lo que sobre se emite en un código nuevo). */
+  balanceMinor?: number;
 };
 
 /** Veces que un correo ya usó el cupón en pedidos pagados. */
@@ -269,6 +277,7 @@ async function applyDiscount(
 ): Promise<AppliedDiscount> {
   const normalized = code.trim().toUpperCase();
   if (isGiftCode(normalized)) return applyGiftCode(normalized, lines);
+  if (isGiftBalanceCode(normalized)) return applyGiftBalance(normalized, lines);
   const [row] = await db
     .select()
     .from(discountCodes)
@@ -334,6 +343,21 @@ async function applyGiftCode(code: string, lines: PricedLine[]): Promise<Applied
   const amountMinor = giftCoverageMinor(lines);
   if (amountMinor == null) throw new PricingError(GIFT_CODE_MESSAGES.needsAgenda);
   return { code, amountMinor, freeShipping: true };
+}
+
+/**
+ * Código de una tarjeta de saldo: paga, hasta su saldo, los productos que lo
+ * aceptan (no la Agenda 2027, los paquetes, el libro ni las tarjetas de regalo).
+ * El envío y lo demás del carrito se pagan normal.
+ */
+async function applyGiftBalance(code: string, lines: PricedLine[]): Promise<AppliedDiscount> {
+  const [row] = await db.select().from(discountCodes).where(eq(discountCodes.code, code)).limit(1);
+  const problem = giftCodeProblem(row);
+  if (problem || !row) throw new PricingError(GIFT_BALANCE_MESSAGES[problem ?? 'invalid']);
+  const balanceMinor = giftBalanceOfRow(row);
+  const amountMinor = giftBalanceCoverageMinor(lines, balanceMinor);
+  if (amountMinor == null) throw new PricingError(GIFT_BALANCE_MESSAGES.notInCart);
+  return { code, amountMinor, freeShipping: false, balanceMinor };
 }
 
 /**
