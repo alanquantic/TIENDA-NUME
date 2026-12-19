@@ -6,6 +6,7 @@ import {
   renderOrderNotification,
   type OrderEmailData,
 } from '@/lib/email-templates';
+import { giftCardLinks } from '@/lib/gift-code';
 
 export const runtime = 'nodejs';
 
@@ -57,8 +58,32 @@ const sample: OrderEmailData = {
   ],
 };
 
+// Compra de una tarjeta de regalo (el código es de ejemplo: no existe en la base).
+const giftSample: OrderEmailData = {
+  ...sample,
+  items: [
+    {
+      name: 'Tarjeta de regalo · Agenda Numerológica 2027',
+      variantName: null,
+      quantity: 1,
+      totalAmount: '957.00',
+      type: 'digital',
+    },
+  ],
+  subtotalAmount: '957.00',
+  discountAmount: '0.00',
+  discountCode: null,
+  totalAmount: '957.00',
+  requiresShipping: false,
+  shippingMethod: null,
+  shippingAddress: null,
+  downloads: [],
+  reports: [],
+  giftCards: [giftCardLinks('TARJETA-BCDFG-HJKLM-23456', config.appUrl)],
+};
+
 // Vista previa de los templates (protegida por el middleware de /api/admin/*).
-// Uso: /api/admin/email-preview?type=confirmation  |  ?type=failed  |  ?type=notification
+// Uso: /api/admin/email-preview?type=confirmation  |  ?type=failed  |  ?type=notification  |  ?type=regalo
 export async function GET(req: Request) {
   const type = new URL(req.url).searchParams.get('type') ?? 'confirmation';
   const { html } =
@@ -72,7 +97,9 @@ export async function GET(req: Request) {
             isTest: false,
             requiresInvoice: true,
           })
-        : renderOrderConfirmation(sample);
+        : type === 'regalo'
+          ? renderOrderConfirmation(giftSample)
+          : renderOrderConfirmation(sample);
   return new Response(html, {
     headers: { 'Content-Type': 'text/html; charset=utf-8' },
   });

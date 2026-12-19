@@ -1,5 +1,6 @@
 import { config } from './config';
 import { formatDecimal } from './money';
+import { GIFT_CODE_EXPIRES_LABEL, isGiftCode, type GiftCardLinks } from './gift-code';
 
 // Paleta de tienda.numerologia-cotidiana.com en HEX para correo (los clientes no leen variables CSS).
 const BRAND = {
@@ -66,6 +67,8 @@ export type OrderEmailData = {
   pendingReports?: { name: string }[];
   // Avisos según lo comprado (membresía, licencia, certificación).
   notes?: string[];
+  /** Códigos de las tarjetas de regalo compradas en este pedido (solo para quien compra). */
+  giftCards?: GiftCardLinks[];
 };
 
 // Aviso interno al equipo: el mismo pedido + datos para operarlo.
@@ -174,7 +177,9 @@ function itemsTable(data: OrderEmailData): string {
     totalRow('Subtotal', money(data.subtotalAmount, data.currency)),
     parseFloat(data.discountAmount) > 0
       ? totalRow(
-          `Descuento${data.discountCode ? ` (${esc(data.discountCode)})` : ''}`,
+          isGiftCode(data.discountCode)
+            ? `Tarjeta de regalo (${esc(data.discountCode!)})`
+            : `Descuento${data.discountCode ? ` (${esc(data.discountCode)})` : ''}`,
           `- ${money(data.discountAmount, data.currency)}`,
           false,
           BRAND.green,
@@ -318,6 +323,45 @@ function pendingReportsBlock(data: OrderEmailData): string {
     </table>`;
 }
 
+// Tarjetas de regalo: el código y sus dos enlaces. Solo va en el correo de quien
+// compra; la tienda nunca le escribe a quien recibe el regalo.
+function giftCardsBlock(data: OrderEmailData): string {
+  const cards = data.giftCards ?? [];
+  if (cards.length === 0) return '';
+  const many = cards.length > 1;
+
+  const rows = cards
+    .map(
+      (card, index) => `
+      <tr><td style="padding:14px;border:1px solid ${BRAND.border};border-radius:10px;">
+        <div style="font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:${BRAND.muted};">${many ? `Tarjeta ${index + 1} · ` : ''}Código de regalo</div>
+        <div style="margin:4px 0 12px;font-family:'Courier New',Courier,monospace;font-size:18px;font-weight:700;color:${BRAND.purple};">${esc(card.code)}</div>
+        <a href="${esc(card.postcardUrl)}" style="display:inline-block;background-color:${BRAND.purple};background-image:none;color:#ffffff;text-decoration:none;font-size:16px;font-weight:600;padding:12px 22px;border-radius:10px;">💌 Crear la postal de regalo</a>
+        <div style="margin-top:12px;font-size:14px;line-height:1.6;color:${BRAND.text};">
+          Enlace para canjear la agenda:<br />
+          <a href="${esc(card.redeemUrl)}" style="color:${BRAND.purple};word-break:break-all;">${esc(card.redeemUrl)}</a>
+        </div>
+      </td></tr>
+      <tr><td style="height:10px;line-height:10px;font-size:0;">&nbsp;</td></tr>`,
+    )
+    .join('');
+
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 4px;">
+      <tr><td style="font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:${BRAND.muted};padding-bottom:8px;">${many ? 'Tus tarjetas de regalo' : 'Tu tarjeta de regalo'}</td></tr>
+      <tr><td style="padding:12px 14px;background:${BRAND.noteBg};border-left:3px solid ${BRAND.noteBorder};border-radius:6px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+        🎁 ${many ? 'Cada código vale' : 'Tu código vale'} por <strong>una Agenda Numerológica 2027 con envío estándar a México incluido</strong>.
+        Quien reciba el regalo abre el enlace, elige el color, escribe su domicilio y no paga nada.
+      </td></tr>
+      <tr><td style="height:10px;line-height:10px;font-size:0;">&nbsp;</td></tr>
+      ${rows}
+      <tr><td style="font-size:13px;line-height:1.6;color:${BRAND.muted};">
+        Nosotros no le escribimos a quien recibe el regalo: tú le compartes la postal o el enlace.
+        Cada código se usa una sola vez y se puede canjear hasta el ${esc(GIFT_CODE_EXPIRES_LABEL)}. Cuídalo como si fuera efectivo.
+      </td></tr>
+    </table>`;
+}
+
 function notesBlock(data: OrderEmailData): string {
   const notes = data.notes ?? [];
   if (notes.length === 0) return '';
@@ -339,12 +383,15 @@ function notesBlock(data: OrderEmailData): string {
 }
 
 export function renderOrderConfirmation(data: OrderEmailData): { subject: string; html: string } {
+  // Canje de una tarjeta de regalo: no hubo pago de quien recibe la agenda.
+  const giftRedemption = isGiftCode(data.discountCode) && parseFloat(data.totalAmount) === 0;
   const body = `
-    <p style="margin:0 0 14px;">Recibimos tu pago correctamente. Aquí está el resumen de tu pedido <strong style="color:${BRAND.purple};">${esc(data.number)}</strong>.</p>
+    <p style="margin:0 0 14px;">${giftRedemption ? 'Canjeaste tu tarjeta de regalo.' : 'Recibimos tu pago correctamente.'} Aquí está el resumen de tu pedido <strong style="color:${BRAND.purple};">${esc(data.number)}</strong>.</p>
     ${customerBlock(data)}
     <div style="height:1px;background:${BRAND.border};margin:18px 0;"></div>
     ${itemsTable(data)}
     ${addressBlock(data.shippingAddress)}
+    ${giftCardsBlock(data)}
     ${reportsBlock(data)}
     ${pendingReportsBlock(data)}
     ${downloadsBlock(data)}
@@ -355,8 +402,10 @@ export function renderOrderConfirmation(data: OrderEmailData): { subject: string
   return {
     subject: `Confirmación de tu pedido ${data.number}`,
     html: layout({
-      preheader: `Gracias por tu compra — pedido ${data.number}`,
-      heading: '¡Gracias por tu compra!',
+      preheader: giftRedemption
+        ? `Tu regalo va en camino — pedido ${data.number}`
+        : `Gracias por tu compra — pedido ${data.number}`,
+      heading: giftRedemption ? '¡Tu regalo va en camino!' : '¡Gracias por tu compra!',
       accent: BRAND.purple,
       body,
     }),
@@ -383,10 +432,18 @@ export function renderOrderNotification(
   const reports = data.reports ?? [];
   const pendingReports = data.pendingReports ?? [];
 
+  const giftCards = data.giftCards ?? [];
+  const giftRedemption = isGiftCode(data.discountCode) && parseFloat(data.totalAmount) === 0;
+
   const facts = [
-    `Pago: ${esc(PROVIDER_LABEL[data.provider] ?? data.provider)}${data.isTest ? ' (prueba)' : ''}`,
+    giftRedemption
+      ? '<strong>Canje de tarjeta de regalo</strong> (ya se cobró cuando se compró la tarjeta)'
+      : `Pago: ${esc(PROVIDER_LABEL[data.provider] ?? data.provider)}${data.isTest ? ' (prueba)' : ''}`,
     data.requiresShipping ? '<strong>Requiere envío</strong>' : 'Solo digital',
     data.requiresInvoice ? '<strong>Pidió factura (CFDI)</strong>' : '',
+    giftCards.length
+      ? `<strong>${plural(giftCards.length, 'tarjeta de regalo emitida', 'tarjetas de regalo emitidas')}</strong> (los códigos van en el correo de quien compró)`
+      : '',
     data.downloads.length ? plural(data.downloads.length, 'descarga generada', 'descargas generadas') : '',
     reports.length ? plural(reports.length, 'reporte listo', 'reportes listos') : '',
     pendingReports.length ? plural(pendingReports.length, 'reporte IA en proceso', 'reportes IA en proceso') : '',

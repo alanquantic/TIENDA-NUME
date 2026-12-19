@@ -70,6 +70,7 @@ describe('Clarity en la tienda: cuándo se carga', () => {
       '/checkout/success',
       '/checkout/cancel',
       '/carrito/recuperar/abc123',
+      '/regalo/TARJETA-BCDFG-HJKLM-NPQRS',
     ]) {
       assert.equal(isPrivatePath(pathname), true, pathname);
       assert.deepEqual(decide({ pathname }), { load: false, reason: 'private' }, pathname);
@@ -88,7 +89,11 @@ describe('Clarity en la tienda: cuándo se carga', () => {
     assert.equal(hasOnlyAllowedParams(''), true);
     assert.equal(hasOnlyAllowedParams('?utm_source=fb&utm_campaign=agenda&fbclid=x'), true);
     assert.equal(hasOnlyAllowedParams('?carrito=1&gclid=y'), true);
-    for (const search of ['?token=abc', '?email=a%40b.com', '?payment_id=1', '?collection_id=2', '?next=/cuenta']) {
+    for (const search of [
+      '?token=abc', '?email=a%40b.com', '?payment_id=1', '?collection_id=2', '?next=/cuenta',
+      // Canje de una tarjeta de regalo: el código va en la dirección del checkout.
+      '?regalo=TARJETA-BCDFG-HJKLM-NPQRS',
+    ]) {
       assert.equal(hasOnlyAllowedParams(search), false, search);
       assert.deepEqual(decide({ search }), { load: false, reason: 'unknown-params' }, search);
     }

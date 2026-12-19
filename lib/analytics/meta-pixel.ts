@@ -3,6 +3,7 @@
 // de la página actual esperan en una cola y se envían al aceptar.
 
 import { isAdminPanelPage } from './admin-panel'
+import { carriesGiftCode } from './gift-url'
 import { normalizePhone } from './meta-country'
 import type { AnalyticsEventMap, AnalyticsEventName, EcommerceItem } from './events'
 import {
@@ -364,6 +365,8 @@ function send(args: unknown[]) {
   if (!META_PIXEL_ID || typeof window === 'undefined') return
   // El panel no cuenta como visita a la tienda ni manda sus URLs a Meta.
   if (isAdminPanelPage()) return
+  // El pixel manda la dirección tal cual: con un código de regalo en ella no se manda nada.
+  if (carriesGiftCode(window.location.pathname, window.location.search)) return
   const path = window.location.pathname
   if (consented && identityReady()) {
     loadPixel(META_PIXEL_ID)(...args)

@@ -10,7 +10,7 @@ export default function robots(): MetadataRoute.Robots {
         userAgent: '*',
         allow: '/',
         // Páginas privadas o de proceso de compra: no aportan a buscadores.
-        disallow: ['/admin', '/api/', '/carrito', '/checkout', '/cuenta'],
+        disallow: ['/admin', '/api/', '/carrito', '/checkout', '/cuenta', '/regalo'],
       },
     ],
     sitemap: absoluteUrl('/sitemap.xml', appUrl),

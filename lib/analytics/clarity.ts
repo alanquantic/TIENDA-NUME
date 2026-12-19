@@ -18,7 +18,8 @@ export const CLARITY_TEST_KEY = 'nume_clarity_prueba';
 // token de un carrito. Si la visita empieza aquí, Clarity no se carga en esa
 // pestaña. Los enlaces a estas zonas abren en carga nueva (<a>, no <Link>)
 // y el pago vuelve con una redirección, así que siempre se decide de nuevo.
-const PRIVATE_PREFIXES = ['/admin', '/cuenta', '/checkout/success', '/checkout/cancel', '/carrito/recuperar'];
+// /regalo/<código>: el código de una tarjeta de regalo es al portador.
+const PRIVATE_PREFIXES = ['/admin', '/cuenta', '/checkout/success', '/checkout/cancel', '/carrito/recuperar', '/regalo'];
 
 // Clarity guarda la dirección completa y no deja quitarle parámetros. Solo se
 // carga si la dirección trae parámetros conocidos e inofensivos: campañas y
