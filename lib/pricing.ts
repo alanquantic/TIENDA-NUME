@@ -3,9 +3,10 @@ import { db } from './db';
 import { config } from './config';
 import { discountCodes, orders, products, productVariants } from './db/schema';
 import { toMinor } from './money';
-import { resolveShippingRate } from './shipping';
+import { getShippingOptions, resolveShippingRate } from './shipping';
 import { effectivePrice } from './sale-price';
-import { COUPON_EXCLUDED_PRODUCT_IDS, effectiveMaxPerOrder } from './order-limits';
+import { effectiveMaxPerOrder } from './order-limits';
+import { couponBaseMinor } from './coupon-base';
 import type { CheckoutInput } from './validation';
 import { askNumerathumTrialDiscount } from './numerathum-trial-discount';
 import {
@@ -14,6 +15,14 @@ import {
   trialDiscountMinor,
   trialDiscountRejection,
 } from './trial-discount';
+import {
+  GIFT_CODE_MESSAGES,
+  giftCodeProblem,
+  giftCoverageMinor,
+  giftMaxPerOrder,
+  giftShippingMinor,
+  isGiftCode,
+} from './gift-code';
 
 export type PricedLine = {
   productId: string;
@@ -142,7 +151,10 @@ export async function priceLines(items: CartItemInput[]): Promise<{
   for (const [productId, qty] of qtyByProduct) {
     const row = rows.find((r) => r.productId === productId);
     // Físicos: tope fijo por pedido (1, o el propio del producto) aunque la BD diga otra cosa.
-    const max = row ? effectiveMaxPerOrder(row.type, row.maxPerOrder, productId) : null;
+    // La tarjeta de regalo trae su propio tope, aunque el admin lo deje vacío.
+    const max = row
+      ? giftMaxPerOrder(row.slug, effectiveMaxPerOrder(row.type, row.maxPerOrder, productId))
+      : null;
     if (max != null && qty > max) {
       throw new PricingError(
         `Solo puedes comprar ${max} ${max === 1 ? 'unidad' : 'unidades'} de "${row?.name}" por pedido.`,
@@ -163,10 +175,12 @@ export async function priceCart(input: CheckoutInput): Promise<Quote> {
   // Descuento
   let discountMinor = 0;
   let discountCode: string | null = null;
+  let coversStandardShipping = false;
   if (input.discountCode) {
     const applied = await applyDiscount(input.discountCode, subtotalMinor, lines, input.email);
     discountMinor = applied.amountMinor;
     discountCode = applied.code;
+    coversStandardShipping = applied.freeShipping;
   }
 
   const taxableBase = Math.max(0, subtotalMinor - discountMinor);
@@ -183,6 +197,12 @@ export async function priceCart(input: CheckoutInput): Promise<Quote> {
     if (!rate) throw new PricingError('El método de envío seleccionado no es válido.');
     shippingMinor = rate.amountMinor;
     shippingMethod = rate.name;
+    // Tarjeta de regalo: el envío estándar ya está pagado. Si hubiera una
+    // tarifa más cara y se elige, solo se cobra la diferencia.
+    if (coversStandardShipping && shippingMinor > 0) {
+      const options = await getShippingOptions(shippingCountry, subtotalMinor);
+      shippingMinor = giftShippingMinor(shippingMinor, options.map((option) => option.amountMinor));
+    }
   } else if (requiresShipping && !input.shippingRateId) {
     throw new PricingError('Falta seleccionar un método de envío.');
   }
@@ -214,10 +234,17 @@ export async function previewDiscount(
   items: CartItemInput[],
   code: string,
   email?: string | null,
-): Promise<{ code: string; amountMinor: number }> {
+): Promise<AppliedDiscount> {
   const { lines, subtotalMinor } = await priceLines(items);
   return applyDiscount(code, subtotalMinor, lines, email);
 }
+
+export type AppliedDiscount = {
+  code: string;
+  amountMinor: number;
+  /** El código también cubre el envío estándar (tarjeta de regalo). */
+  freeShipping: boolean;
+};
 
 /** Veces que un correo ya usó el cupón en pedidos pagados. */
 async function redemptionsByEmail(code: string, email: string): Promise<number> {
@@ -239,8 +266,9 @@ async function applyDiscount(
   subtotalMinor: number,
   lines: PricedLine[],
   email?: string | null,
-): Promise<{ code: string; amountMinor: number }> {
+): Promise<AppliedDiscount> {
   const normalized = code.trim().toUpperCase();
+  if (isGiftCode(normalized)) return applyGiftCode(normalized, lines);
   const [row] = await db
     .select()
     .from(discountCodes)
@@ -273,14 +301,12 @@ async function applyDiscount(
   }
 
   // Base sobre la que aplica: todo el carrito, o solo las líneas del producto.
-  // Los productos excluidos de cupones (p. ej. el libro) nunca entran en la base.
+  // Los productos excluidos de cupones (p. ej. el libro o la tarjeta de regalo)
+  // nunca entran en la base.
   if (row.scope === 'product' && !row.productId) {
     throw new PricingError('El cupón no está configurado correctamente.');
   }
-  const baseMinor = lines
-    .filter((l) => !COUPON_EXCLUDED_PRODUCT_IDS.has(l.productId))
-    .filter((l) => row.scope !== 'product' || l.productId === row.productId)
-    .reduce((sum, l) => sum + l.totalMinor, 0);
+  const baseMinor = couponBaseMinor(lines, row);
   if (baseMinor === 0) {
     throw new PricingError('El cupón no aplica a los productos de tu carrito.');
   }
@@ -293,7 +319,21 @@ async function applyDiscount(
   }
   // Nunca descuenta más que su base (ni deja el total negativo).
   amountMinor = Math.min(amountMinor, baseMinor);
-  return { code: normalized, amountMinor };
+  return { code: normalized, amountMinor, freeShipping: false };
+}
+
+/**
+ * Código de una tarjeta de regalo: cubre UNA Agenda 2027 a su precio vigente y
+ * el envío estándar. Lo demás del carrito (otra agenda, otros productos, la
+ * propia tarjeta de regalo) se paga normal.
+ */
+async function applyGiftCode(code: string, lines: PricedLine[]): Promise<AppliedDiscount> {
+  const [row] = await db.select().from(discountCodes).where(eq(discountCodes.code, code)).limit(1);
+  const problem = giftCodeProblem(row);
+  if (problem) throw new PricingError(GIFT_CODE_MESSAGES[problem]);
+  const amountMinor = giftCoverageMinor(lines);
+  if (amountMinor == null) throw new PricingError(GIFT_CODE_MESSAGES.needsAgenda);
+  return { code, amountMinor, freeShipping: true };
 }
 
 /**
@@ -304,12 +344,12 @@ async function applyTrialDiscount(
   code: string,
   lines: PricedLine[],
   email?: string | null,
-): Promise<{ code: string; amountMinor: number }> {
+): Promise<AppliedDiscount> {
   if (!email?.trim()) throw new PricingError(TRIAL_DISCOUNT_MESSAGES.needsEmail);
   const answer = await askNumerathumTrialDiscount(code, email);
   if (!answer) throw new PricingError(TRIAL_DISCOUNT_MESSAGES.unavailable);
   if (!answer.valid) throw new PricingError(trialDiscountRejection(answer.reason));
   const amountMinor = trialDiscountMinor(lines, answer.percent);
   if (amountMinor === 0) throw new PricingError(TRIAL_DISCOUNT_MESSAGES.notInCart);
-  return { code, amountMinor };
+  return { code, amountMinor, freeShipping: false };
 }

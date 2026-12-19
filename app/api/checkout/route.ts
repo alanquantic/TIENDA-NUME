@@ -10,6 +10,7 @@ import { config } from '@/lib/config';
 import { fromMinorToDecimalString } from '@/lib/money';
 import { checkoutSchema } from '@/lib/validation';
 import { fulfillOrder } from '@/lib/fulfillment';
+import { GiftCodeAlreadyRedeemedError } from '@/lib/gift-code';
 import { getAvailablePaymentMethods, PAYMENT_METHOD_LABEL } from '@/lib/payments/settings';
 import { createMpPreference } from '@/lib/payments/mercadopago';
 import { createPpOrder } from '@/lib/payments/paypal';
@@ -223,6 +224,14 @@ export async function POST(req: Request) {
         paymentIntentId: config.simulatePayments ? `SIMULADO-${number}` : `GRATIS-${number}`,
       });
     } catch (err) {
+      if (err instanceof GiftCodeAlreadyRedeemedError) {
+        // Otro canje del mismo código terminó primero: este pedido no se entrega.
+        await db
+          .update(orders)
+          .set({ status: 'cancelled', cancelledAt: new Date() })
+          .where(eq(orders.id, order.id));
+        return NextResponse.json({ error: err.message }, { status: 409 });
+      }
       console.error('Fulfillment sin pasarela falló', err);
       // Solo en modo simulado (pruebas) se devuelve el detalle real para
       // diagnosticar desde la pestaña Red. Los pedidos de $0 sí ocurren en

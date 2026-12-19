@@ -23,12 +23,13 @@ export async function POST(req: Request) {
   }
 
   try {
-    const { code, amountMinor } = await previewDiscount(
+    const { code, amountMinor, freeShipping } = await previewDiscount(
       parsed.data.items,
       parsed.data.code,
       parsed.data.email,
     );
-    return NextResponse.json({ code, discountMinor: amountMinor });
+    // freeShipping: la tarjeta de regalo también cubre el envío estándar.
+    return NextResponse.json({ code, discountMinor: amountMinor, freeShipping });
   } catch (err) {
     if (err instanceof PricingError) {
       return NextResponse.json({ error: err.message }, { status: 409 });

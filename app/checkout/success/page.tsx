@@ -19,6 +19,14 @@ import { ClearCart } from '@/components/clear-cart';
 import { PendingPaymentRefresh } from '@/components/pending-payment-refresh';
 import { ORDER_ACCESS_COOKIE, readOrderAccess } from '@/lib/order-access';
 import { analyticsCouponLabel } from '@/lib/trial-discount';
+import { config } from '@/lib/config';
+import { GiftCardCodes } from '@/components/gift-card-codes';
+import {
+  GIFT_CODE_EXPIRES_LABEL,
+  giftCardLinks,
+  isGiftRedemption,
+  issuedGiftCards,
+} from '@/lib/gift-code';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Tu pedido', robots: { index: false } };
@@ -100,6 +108,14 @@ export default async function SuccessPage() {
   const isPending = order?.status === 'pending';
   const isClosed = order?.status === 'cancelled' || order?.status === 'refunded';
 
+  // Tarjetas de regalo compradas en este pedido: sus códigos y enlaces.
+  const giftCards =
+    order && isPaid
+      ? issuedGiftCards(order.metadata).map((card) => giftCardLinks(card.code, config.appUrl))
+      : [];
+  // Canje de una tarjeta: no hubo cobro; esa venta se contó al comprarse la tarjeta.
+  const giftRedemption = !!order && isPaid && isGiftRedemption(order);
+
   // Prepara payload de purchase (dedup por order.number en el tracker).
   const purchaseItems: EcommerceItem[] =
     order && isPaid
@@ -142,7 +158,7 @@ export default async function SuccessPage() {
 
   return (
     <div data-clarity-mask="true" className="mx-auto max-w-2xl px-4 py-16">
-      {order && isPaid && purchaseItems.length > 0 ? (
+      {order && isPaid && !giftRedemption && purchaseItems.length > 0 ? (
         <PurchaseTracker
           transactionId={order.number ?? order.id}
           currency={order.currency}
@@ -178,7 +194,9 @@ export default async function SuccessPage() {
             ? 'Tu pago está por confirmarse'
             : isClosed
               ? 'Este pedido no se completó'
-              : '¡Gracias por tu compra!'}
+              : giftRedemption
+                ? '¡Tu regalo va en camino!'
+                : '¡Gracias por tu compra!'}
         </h1>
         {order ? (
           <p className="mt-2 text-[hsl(var(--muted-foreground))]">
@@ -257,21 +275,46 @@ export default async function SuccessPage() {
         </div>
       )}
 
+      {order && giftCards.length > 0 && (
+        <section className="mt-8 rounded-2xl border-2 border-[hsl(var(--primary))] bg-[hsl(var(--card))] p-5 shadow-xl shadow-[hsl(var(--primary))]/10 sm:p-6">
+          <h2 className="text-2xl font-bold tracking-tight">
+            🎁 {giftCards.length > 1 ? 'Tus tarjetas de regalo' : 'Tu tarjeta de regalo'}
+          </h2>
+          <p className="mt-2 leading-relaxed">
+            {giftCards.length > 1 ? 'Cada código vale' : 'Tu código vale'} por{' '}
+            <strong>una Agenda Numerológica 2027 con envío estándar a México incluido</strong>.
+            Quien reciba el regalo abre el enlace, elige el color, escribe su domicilio y no paga
+            nada.
+          </p>
+          <GiftCardCodes cards={giftCards} />
+          <p className="mt-4 text-sm leading-relaxed text-[hsl(var(--muted-foreground))]">
+            También te enviamos estos enlaces a <strong>{order.customerEmail}</strong>. Nosotros no
+            le escribimos a quien recibe el regalo: tú le compartes la postal o el enlace. Cada
+            código se usa una sola vez y se puede canjear hasta el {GIFT_CODE_EXPIRES_LABEL}.
+            Cuídalo como si fuera efectivo.
+          </p>
+        </section>
+      )}
+
       {order && !isClosed && (
         <section className="relative mt-10 overflow-hidden rounded-2xl border-2 border-[hsl(var(--primary))]/25 bg-[hsl(var(--card))] shadow-xl shadow-[hsl(var(--primary))]/10">
           <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-brand" />
           <div className="flex flex-col gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--primary-soft))]/50 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-xs font-bold uppercase tracking-[0.2em] text-[hsl(var(--primary))]">
-                {isPaid ? 'Compra confirmada' : 'Pedido registrado'}
+                {giftRedemption ? 'Regalo canjeado' : isPaid ? 'Compra confirmada' : 'Pedido registrado'}
               </p>
               <h2 className="mt-1 text-2xl font-bold tracking-tight">
-                {isPaid ? 'Esto es lo que compraste' : 'Esto es lo que pediste'}
+                {giftRedemption
+                  ? 'Esto es lo que vas a recibir'
+                  : isPaid
+                    ? 'Esto es lo que compraste'
+                    : 'Esto es lo que pediste'}
               </h2>
             </div>
             {isPaid ? (
               <span className="inline-flex w-fit items-center gap-2 rounded-full bg-[hsl(var(--primary))] px-3.5 py-1.5 text-sm font-bold text-[hsl(var(--primary-foreground))] shadow-sm">
-                <span aria-hidden="true">✓</span> Pago aprobado
+                <span aria-hidden="true">✓</span> {giftRedemption ? 'Pagado con tu regalo' : 'Pago aprobado'}
               </span>
             ) : (
               <span className="inline-flex w-fit items-center gap-2 rounded-full bg-amber-500 px-3.5 py-1.5 text-sm font-bold text-white shadow-sm">

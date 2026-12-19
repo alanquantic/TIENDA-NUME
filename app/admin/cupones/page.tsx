@@ -7,13 +7,18 @@ import { formatDecimal } from '@/lib/money';
 import { config } from '@/lib/config';
 import { CouponForm } from '@/components/admin/coupon-form';
 import { CouponEmailLimit } from '@/components/admin/coupon-email-limit';
+import { isGiftCode } from '@/lib/gift-code';
 
 export const dynamic = 'force-dynamic';
 
 const fmtDate = new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium' });
 
 export default async function AdminCoupons() {
-  const rows = await db.select().from(discountCodes).orderBy(desc(discountCodes.createdAt));
+  const allRows = await db.select().from(discountCodes).orderBy(desc(discountCodes.createdAt));
+  // Los códigos de las tarjetas de regalo viven en la misma tabla, pero no son
+  // cupones: se listan aparte para que no se mezclen ni se borren por error.
+  const rows = allRows.filter((row) => !isGiftCode(row.code));
+  const giftRows = allRows.filter((row) => isGiftCode(row.code));
   const productList = await db
     .select({ id: products.id, name: products.name })
     .from(products)
@@ -93,6 +98,49 @@ export default async function AdminCoupons() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {giftRows.length > 0 && (
+        <details className="rounded-xl border border-[hsl(var(--border))] p-4">
+          <summary className="cursor-pointer font-medium">
+            Tarjetas de regalo emitidas ({giftRows.length}) ·{' '}
+            {giftRows.filter((c) => c.timesRedeemed > 0).length} canjeadas
+          </summary>
+          <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
+            Cada código vale por una Agenda 2027 con envío estándar y se genera solo al pagarse una
+            tarjeta de regalo. Para cancelar una tarjeta (por ejemplo, si se reembolsa su compra),
+            edítala y desactívala. No cambies su descuento ni su producto.
+          </p>
+          <ul className="mt-3 divide-y divide-[hsl(var(--border))] text-sm">
+            {giftRows.map((c) => (
+              <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                <span className="font-mono">{c.code}</span>
+                <span className="flex items-center gap-4">
+                  <span
+                    className={
+                      c.timesRedeemed > 0
+                        ? 'text-[hsl(var(--muted-foreground))]'
+                        : c.isActive
+                          ? 'text-green-600'
+                          : 'text-amber-600'
+                    }
+                  >
+                    {c.timesRedeemed > 0 ? 'Canjeada' : c.isActive ? 'Sin canjear' : 'Desactivada'}
+                  </span>
+                  <span className="text-[hsl(var(--muted-foreground))]">
+                    {fmtDate.format(c.createdAt)}
+                  </span>
+                  <Link
+                    href={adminHref(`/cupones/${c.id}/editar`)}
+                    className="text-[hsl(var(--primary))] hover:underline"
+                  >
+                    Editar
+                  </Link>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       <CouponForm products={productList} />

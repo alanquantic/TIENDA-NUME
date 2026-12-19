@@ -5,6 +5,8 @@
  * Aquí solo lo puro: reconocerlo, los mensajes y el monto.
  */
 
+import { GIFT_CODE_ANALYTICS_LABEL, isGiftCode } from './gift-code';
+
 export const TRIAL_DISCOUNT_CODE = /^ORACULO20-[0-9A-F]{12}$/;
 export const ORACULO_365_SLUG = 'numerathum-oraculo-365';
 /** Lo que llega a GA en lugar del código: el código es de una sola persona. */
@@ -20,6 +22,8 @@ export function isTrialDiscountCode(code: string): boolean {
 
 export function analyticsCouponLabel(code: string | null | undefined): string | undefined {
   if (!code) return undefined;
+  // El código de una tarjeta de regalo tampoco sale de la tienda.
+  if (isGiftCode(code)) return GIFT_CODE_ANALYTICS_LABEL;
   return isTrialDiscountCode(code) ? TRIAL_DISCOUNT_ANALYTICS_LABEL : code;
 }
 
