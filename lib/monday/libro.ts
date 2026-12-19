@@ -1,13 +1,19 @@
 import { fromMinorToDecimalString, toMinor } from '../money';
 import {
-  initialProductJob, productPaidMinor, purchaseDate,
+  initialProductJob, itemPaidSharesMinor, purchaseDate,
   type MondayOrder, type MondayItem, type MondayPayload, type MondayJobOptions,
 } from './shared';
+import { bundleAgendaShareMinor, bundleFor } from '../agenda-bundles';
 
 export const LIBRO_PRODUCT_ID = '753b6bc0-2e2f-4f9a-a248-4e248dc6fe4f';
 export const LIBRO_BOARD_ID = '18314877163';
 export const LIBRO_GROUP_ID = 'new_group';
 export const LIBRO_JOB_KEY = 'mondayLibro';
+
+/** Paquete que incluye el libro (Agenda 2027 + libro). */
+export function hasBundledLibro(item: MondayItem): boolean {
+  return (bundleFor(item.productId)?.libros ?? 0) > 0;
+}
 
 export function initialLibroJob(order: MondayOrder, items: MondayItem[], options: MondayJobOptions = {}) {
   return initialProductJob(order, items, {
@@ -15,6 +21,7 @@ export function initialLibroJob(order: MondayOrder, items: MondayItem[], options
     boardId: options.boardId ?? LIBRO_BOARD_ID,
     groupId: options.groupId ?? LIBRO_GROUP_ID,
     kind: 'libro', syncTestOrders: options.syncTestOrders,
+    alsoMatches: hasBundledLibro,
   });
 }
 
@@ -29,12 +36,24 @@ export function buildLibroPayload(order: MondayOrder, items: MondayItem[], optio
   if (order.currency.toUpperCase() !== 'MXN') throw new Error('libro-board-requires-mxn');
   const productId = options.productId ?? LIBRO_PRODUCT_ID;
   const books = items.filter((item) => item.productId === productId);
-  if (!books.length) throw new Error('order-has-no-libro');
+  const bundles = items.filter(hasBundledLibro);
+  if (!books.length && !bundles.length) throw new Error('order-has-no-libro');
   let quantity = 0;
   for (const item of books) {
     if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) throw new Error('invalid-libro-quantity');
     quantity += item.quantity;
   }
+  for (const item of bundles) {
+    if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) throw new Error('invalid-libro-quantity');
+    quantity += bundleFor(item.productId)!.libros * item.quantity;
+  }
+  // Lo cobrado por libros: sueltos completos y, del paquete, lo que no es de la agenda.
+  const shares = itemPaidSharesMinor(order, items);
+  const libroPaidMinor = items.reduce((sum, item, index) => {
+    if (item.productId === productId) return sum + shares[index];
+    if (hasBundledLibro(item)) return sum + shares[index] - bundleAgendaShareMinor(item.productId!, shares[index]);
+    return sum;
+  }, 0);
   const address = (order.shippingAddress ?? {}) as Record<string, unknown>;
   const neighborhood = text(address, 'neighborhood');
   const exteriorNumber = text(address, 'exteriorNumber');
@@ -43,7 +62,7 @@ export function buildLibroPayload(order: MondayOrder, items: MondayItem[], optio
     forma_compra2: { index: 16 }, // ALAN.
     text7: order.customerEmail,
     due_date: { date: purchaseDate(order.paidAt) },
-    numbers: fromMinorToDecimalString(productPaidMinor(order, items, productId)),
+    numbers: fromMinorToDecimalString(libroPaidMinor),
     // This board records the order's shipping charge, as does Agenda 2027.
     pago: fromMinorToDecimalString(toMinor(order.shippingAmount)),
     numbers9: quantity,

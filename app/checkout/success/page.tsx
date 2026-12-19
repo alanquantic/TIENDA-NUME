@@ -18,6 +18,7 @@ import { buildUserData, pixelHashedUserData, storedMetaContext } from '@/lib/met
 import { ClearCart } from '@/components/clear-cart';
 import { PendingPaymentRefresh } from '@/components/pending-payment-refresh';
 import { ORDER_ACCESS_COOKIE, readOrderAccess } from '@/lib/order-access';
+import { analyticsCouponLabel } from '@/lib/trial-discount';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Tu pedido', robots: { index: false } };
@@ -140,7 +141,7 @@ export default async function SuccessPage() {
       : undefined;
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-16">
+    <div data-clarity-mask="true" className="mx-auto max-w-2xl px-4 py-16">
       {order && isPaid && purchaseItems.length > 0 ? (
         <PurchaseTracker
           transactionId={order.number ?? order.id}
@@ -153,7 +154,7 @@ export default async function SuccessPage() {
               : undefined
           }
           tax={order.taxAmount ? Number.parseFloat(order.taxAmount) || undefined : undefined}
-          coupon={order.discountCode ?? undefined}
+          coupon={analyticsCouponLabel(order.discountCode)}
           metaUser={metaUser}
         />
       ) : null}

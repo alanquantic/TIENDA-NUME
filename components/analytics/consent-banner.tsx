@@ -10,6 +10,7 @@ import {
   writeConsent,
   type ConsentSettings
 } from '@/lib/analytics'
+import { syncClarityConsent } from '@/lib/analytics/clarity'
 
 export function ConsentBanner() {
   const [visible, setVisible] = useState(false)
@@ -26,6 +27,7 @@ export function ConsentBanner() {
   function persist(settings: ConsentSettings) {
     writeConsent(settings)
     updateConsent(settings)
+    syncClarityConsent(settings)
     setVisible(false)
   }
 

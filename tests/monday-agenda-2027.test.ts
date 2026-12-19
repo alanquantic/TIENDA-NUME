@@ -6,6 +6,7 @@ import {
 } from '../lib/monday/agenda-2027';
 import { createMondayClient, MondayError, type MondayClient } from '../lib/monday/client';
 import { deliverMondayOrder, mondayJobDue, type MondayDeliveryStore } from '../lib/monday/delivery';
+import { AGENDA_LIBRO_BUNDLE_ID, AGENDAS_2_BUNDLE_ID, AGENDAS_3_BUNDLE_ID } from '../lib/agenda-bundles';
 
 function order(overrides: Partial<AgendaOrder> = {}): AgendaOrder {
   return {
@@ -23,6 +24,9 @@ function item(color = 'Morada', quantity = 1, totalAmount = '999.00'): AgendaIte
   return { productId: AGENDA_2027_PRODUCT_ID, variantName: color, quantity, totalAmount };
 }
 const items = () => [item(), item('Amarilla')];
+const pdf: AgendaItem = {
+  productId: 'e8adb513-9e93-4fc0-b55d-ece91102dd7d', variantName: 'Default', quantity: 1, totalAmount: '790.00',
+};
 
 describe('Agenda 2027 column mapping', () => {
   it('sends ALAN by index 16, sums both colors and leaves ESTATUS empty', () => {
@@ -75,6 +79,37 @@ describe('Agenda 2027 column mapping', () => {
     const columns = buildAgenda2027Payload(order({ totalAmount: '1948.20' }), items()).columns;
     assert.equal(columns.numbers, '1798.20');
     assert.equal(columns.pago, '150.00');
+  });
+
+  it('sends the physical agenda and all three packages to the Preventa group', () => {
+    const collection = [
+      item(),
+      { productId: AGENDA_LIBRO_BUNDLE_ID, variantName: 'Morada', quantity: 1, totalAmount: '1149.00' },
+      { productId: AGENDAS_2_BUNDLE_ID, variantName: '2 moradas', quantity: 1, totalAmount: '1590.00' },
+      { productId: AGENDAS_3_BUNDLE_ID, variantName: '3 amarillas', quantity: 1, totalAmount: '2190.00' },
+    ];
+    for (const product of collection) {
+      const paid = order({ totalAmount: product.totalAmount, shippingAmount: '0.00' });
+      const job = initialAgendaJob(paid, [product]);
+      assert.equal(job?.boardId, '18434858318');
+      assert.equal(job?.groupId, 'new_group');
+      assert.doesNotThrow(() => buildAgenda2027Payload(paid, [product]));
+    }
+  });
+
+  it('does not queue a PDF-only purchase', () => {
+    const paid = order({ totalAmount: '790.00', shippingAmount: '0.00' });
+    assert.equal(initialAgendaJob(paid, [pdf]), null);
+  });
+
+  it('excludes the PDF amount and quantity from a mixed order', () => {
+    const payload = buildAgenda2027Payload(order({ totalAmount: '1939.00' }), [item(), pdf]);
+    assert.equal(payload.orderNumber, 'NUME-123');
+    assert.equal(payload.name, 'Ana Pérez');
+    assert.equal(payload.columns.numbers, '999.00');
+    assert.equal(payload.columns.pago, '150.00');
+    assert.equal(payload.columns.numbers9, 1);
+    assert.equal(payload.columns.numbers_2, 1);
   });
 
   it('excludes other products and apportions a mixed-order discount in cents', () => {
@@ -145,14 +180,14 @@ describe('monday API client', () => {
   });
 });
 
-function memoryStore() {
+function memoryStore(orderItems = items()) {
   let job = initialAgendaJob(order(), items())!;
   const store: MondayDeliveryStore = {
     async claim() {
       if (!mondayJobDue(job)) return null;
       job = { ...job, status: 'processing', attempts: job.attempts + 1,
         claimId: `claim-${job.attempts + 1}`, startedAt: new Date().toISOString() };
-      return { order: order(), items: items(), job };
+      return { order: order(), items: orderItems, job };
     },
     async finish(_orderId, claimId, next) { if (job.claimId === claimId) job = next; },
   };
@@ -160,6 +195,17 @@ function memoryStore() {
 }
 
 describe('durable delivery and duplicate protection', () => {
+  it('skips a previously queued PDF-only job before contacting Monday', async () => {
+    const memory = memoryStore([pdf]);
+    let calls = 0;
+    const client: MondayClient = {
+      async inspectOrder() { calls++; return { itemId: null, postalColumnType: 'phone' }; },
+      async createPurchaseItem() { calls++; return 'item-1'; },
+    };
+    assert.equal(await deliverMondayOrder('order-123', memory.store, client), 'skipped');
+    assert.equal(memory.read().status, 'skipped');
+    assert.equal(calls, 0);
+  });
   it('creates one item for concurrent notifications and never repeats a successful delivery', async () => {
     const memory = memoryStore();
     let creates = 0;

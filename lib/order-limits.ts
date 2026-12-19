@@ -1,3 +1,5 @@
+import { AGENDA_BUNDLE_IDS } from './agenda-bundles';
+
 /**
  * Límite fijo de unidades por pedido para productos físicos (Agenda 2027,
  * libro…). Es una capa de seguridad en código, independiente de
@@ -18,9 +20,13 @@ export const LIBRO_PRODUCT_ID = '753b6bc0-2e2f-4f9a-a248-4e248dc6fe4f';
 
 /**
  * Productos que nunca reciben descuento por cupón: sus líneas quedan fuera de
- * la base de cualquier cupón (de carrito o de producto).
+ * la base de cualquier cupón (de carrito o de producto). Los paquetes de la
+ * Agenda 2027 ya traen su descuento.
  */
-export const COUPON_EXCLUDED_PRODUCT_IDS: ReadonlySet<string> = new Set([LIBRO_PRODUCT_ID]);
+export const COUPON_EXCLUDED_PRODUCT_IDS: ReadonlySet<string> = new Set([
+  LIBRO_PRODUCT_ID,
+  ...AGENDA_BUNDLE_IDS,
+]);
 
 /** Físicos con un tope propio en lugar de PHYSICAL_MAX_PER_ORDER. */
 export const PHYSICAL_MAX_PER_ORDER_BY_PRODUCT: Readonly<Record<string, number>> = {

@@ -9,13 +9,11 @@ import {
 } from '@/lib/queries';
 import { isPreviousAgenda } from '@/lib/agenda-upsell';
 import { AddToCart, type VariantOption } from '@/components/add-to-cart';
-import { AgendaShippingNotice, hasAgendaShippingNotice } from '@/components/agenda-shipping-notice';
 import { ProductViewTracker } from '@/components/analytics/product-view-tracker';
 import { ProductGallery } from '@/components/product-gallery';
 import { ProductImageSelection } from '@/components/product-image-selection';
 import { variantImage } from '@/lib/variant-image';
 import { ProductTrust } from '@/components/product-trust';
-import { ProductCountdown } from '@/components/product-countdown';
 import { SaleCountdown } from '@/components/sale-countdown';
 import { getAvailablePaymentMethods } from '@/lib/payments/settings';
 import { ProductDescription } from '@/components/product-description';
@@ -508,12 +506,6 @@ export default async function ProductPage({ params }: { params: { slug: string }
             </div>
           )}
 
-          {hasAgendaShippingNotice(product.id) && (
-            <div className="mt-5">
-              <AgendaShippingNotice />
-            </div>
-          )}
-
           <div className="mt-8">
             <AddToCart
               key={product.id}
@@ -531,7 +523,6 @@ export default async function ProductPage({ params }: { params: { slug: string }
             />
           </div>
 
-          {product.slug === 'agenda-numerologica-2027' && <ProductCountdown />}
           <ProductTrust type={product.type} paymentMethods={paymentMethods.map(({ method, label }) => ({ method, label }))} />
 
           {product.type === 'digital' &&

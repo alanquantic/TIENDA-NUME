@@ -146,30 +146,35 @@ export function ProductCard({
         <Link
           href={`/productos/${product.slug}`}
           onClick={handleSelect}
-          className="font-medium leading-tight line-clamp-2 hover:underline"
+          title={product.name}
+          // Siempre el alto de dos renglones: así precio y botón quedan a la misma altura.
+          className="min-h-[2.5em] font-medium leading-tight line-clamp-2 hover:underline"
         >
           {product.name}
         </Link>
 
-        <p className="mt-2 font-semibold">
+        <div className="mb-3 mt-2 font-semibold">
           {product.priceFrom && (
             <span className="mr-1 text-xs font-normal text-[hsl(var(--muted-foreground))]">
               Desde
             </span>
           )}
           <PriceWithSale
-            shippingExtra={product.type === 'physical'}
             priceAmount={product.priceAmount}
             regularPriceAmount={product.regularPriceAmount}
             currency={product.currency}
           />
-        </p>
+          {/* En su propio renglón: junto al precio a veces cabe y a veces no. */}
+          {product.type === 'physical' && (
+            <span className="mt-0.5 block text-xs font-medium text-[hsl(var(--muted-foreground))]">+ envío</span>
+          )}
+        </div>
 
         {hasOptions && !soldOut ? (
           <Link
             href={`/productos/${product.slug}`}
             onClick={handleSelect}
-            className="mt-3 inline-flex items-center justify-center gap-2 rounded-lg bg-[hsl(var(--primary))] px-3 py-2 text-sm font-medium text-[hsl(var(--primary-foreground))] transition-opacity hover:opacity-90"
+            className="mt-auto inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[hsl(var(--primary))] px-3 text-sm font-medium text-[hsl(var(--primary-foreground))] transition-opacity hover:opacity-90"
           >
             Elegir opción
           </Link>
@@ -177,7 +182,7 @@ export function ProductCard({
           <button
             onClick={handleAdd}
             disabled={soldOut}
-            className="mt-3 inline-flex items-center justify-center gap-2 rounded-lg bg-[hsl(var(--primary))] px-3 py-2 text-sm font-medium text-[hsl(var(--primary-foreground))] transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="mt-auto inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[hsl(var(--primary))] px-3 text-sm font-medium text-[hsl(var(--primary-foreground))] transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             {soldOut ? (
               'Agotado'
