@@ -4,7 +4,8 @@ import { groupCatalogSections } from '@/lib/catalog-sections';
 import { ListingTracker } from '@/components/analytics/listing-tracker';
 import { catalogCardToGaItem } from '@/lib/analytics';
 import { ProductCard } from '@/components/product-card';
-import { BuenFinBanner } from '@/components/buen-fin-banner';
+import { AgendaPromoBanner } from '@/components/agenda-promo-banner';
+import { agendaPromo } from '@/lib/agenda-promo';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +19,7 @@ export default async function HomePage() {
   ]);
 
   const ordered = groupCatalogSections(products, categories);
+  const promo = agendaPromo(products, upsell?.href ?? null);
 
   return (
     <div className="w-full px-4 sm:px-6 py-6">
@@ -49,7 +51,7 @@ export default async function HomePage() {
 
         {/* Secciones de productos por categoría */}
         <div className="min-w-0 flex-1">
-          <BuenFinBanner />
+          {promo ? <AgendaPromoBanner promo={promo} /> : null}
           {ordered.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[hsl(var(--border))] p-12 text-center text-[hsl(var(--muted-foreground))]">
               No hay productos todavía.
