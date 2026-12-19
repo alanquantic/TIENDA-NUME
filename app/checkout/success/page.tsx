@@ -19,6 +19,7 @@ import { ClearCart } from '@/components/clear-cart';
 import { PendingPaymentRefresh } from '@/components/pending-payment-refresh';
 import { ORDER_ACCESS_COOKIE, readOrderAccess } from '@/lib/order-access';
 import { analyticsCouponLabel } from '@/lib/trial-discount';
+import { POSTAL_NAVIDAD_URL, isPostalNavidadActive } from '@/lib/navidad';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Tu pedido', robots: { index: false } };
@@ -431,6 +432,32 @@ export default async function SuccessPage() {
           Hay reportes que aún no pudieron terminarse. Intenta actualizar esta página
           más tarde.
         </p>
+      )}
+
+      {isPaid && isPostalNavidadActive() && (
+        <section
+          aria-labelledby="postal-navidad"
+          className="mt-10 rounded-2xl border-2 border-[hsl(var(--primary))]/25 bg-[hsl(var(--primary-soft))]/60 p-6 text-center"
+        >
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-[hsl(var(--primary))]">
+            Un detalle de Navidad
+          </p>
+          <h2 id="postal-navidad" className="mt-1 text-2xl font-bold tracking-tight">
+            Envía una postal con un deseo para 2027
+          </h2>
+          <p className="mt-2 text-base leading-relaxed text-[hsl(var(--foreground))]/85">
+            Crea gratis una postal animada con música, dedícasela a alguien especial y
+            compártela por WhatsApp o en tus historias.
+          </p>
+          <a
+            href={POSTAL_NAVIDAD_URL}
+            target="_blank"
+            rel="noopener"
+            className="mt-4 inline-block rounded-lg bg-[hsl(var(--primary))] px-5 py-2.5 font-medium text-[hsl(var(--primary-foreground))]"
+          >
+            Crear mi postal →
+          </a>
+        </section>
       )}
 
       <div className="mt-10 text-center">
