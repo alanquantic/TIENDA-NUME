@@ -442,6 +442,45 @@ describe('avisos de la tarjeta de regalo', () => {
     assert.match(renderOrderConfirmation(order).html, /Recibimos tu pago correctamente/);
   });
 
+  const DEC = new Date('2026-12-20T12:00:00-06:00');
+  const JAN = new Date('2027-01-10T12:00:00-06:00');
+
+  it('el correo de compra pone el regalo primero, con asunto y foto propios', () => {
+    const { subject, html } = renderOrderConfirmation(order, DEC);
+    assert.equal(subject, '🎁 Tu tarjeta de regalo está lista — pedido NUME-REGALO1');
+    assert.match(html, /¡Tu regalo está listo!/);
+    assert.ok(html.indexOf(SAMPLE) < html.indexOf('>Cliente<'), 'el código va antes del resumen');
+    assert.match(html, /\/images\/correos\/navidad-2027-agendas\.jpg/);
+    assert.match(html, /Así se entrega/);
+    assert.match(renderOrderConfirmation(order, JAN).html, /\/images\/correos\/agenda-2027\.jpg/);
+    const two = renderOrderConfirmation({ ...order, giftCards: [links, links] }, DEC);
+    assert.equal(two.subject, '🎁 Tus tarjetas de regalo están listas — pedido NUME-REGALO1');
+  });
+
+  it('el correo de canje dice que el envío va incluido y, en temporada, invita a la postal', () => {
+    const december = renderOrderConfirmation({ ...redemption, shippingAmount: '0.00' }, DEC);
+    assert.equal(december.subject, '🎁 Tu regalo va en camino — pedido NUME-REGALO1');
+    assert.match(december.html, /Incluido en tu regalo/);
+    assert.match(december.html, /\/images\/correos\/navidad-2027-agendas\.jpg/);
+    assert.match(december.html, /utm_medium=email/);
+    const january = renderOrderConfirmation({ ...redemption, shippingAmount: '0.00' }, JAN).html;
+    assert.match(january, /\/images\/correos\/agenda-2027\.jpg/);
+    assert.equal(january.includes('postal-de-navidad'), false);
+  });
+
+  it('un pedido normal no cambia de asunto ni trae fotos de regalo', () => {
+    const plain = renderOrderConfirmation({ ...order, giftCards: [], items: [{ ...order.items[0], name: 'Reporte' }] }, DEC);
+    assert.equal(plain.subject, 'Confirmación de tu pedido NUME-REGALO1');
+    assert.equal(plain.html.includes('/images/correos/'), false);
+    assert.equal(plain.html.includes('Incluido en tu regalo'), false);
+  });
+
+  it('el correo se ajusta al ancho del teléfono (hasta 600 px)', () => {
+    const { html } = renderOrderConfirmation(order, DEC);
+    assert.match(html, /width:100%;max-width:600px;/);
+    assert.equal(html.includes('width:600px;max-width:100%'), false);
+  });
+
   it('el canje se anuncia al equipo como canje, no como venta nueva', () => {
     const { html } = renderOrderNotification({
       ...redemption,
