@@ -13,6 +13,7 @@ import {
 } from './gift-code';
 import type { CartItem } from './cart-store';
 import { giftCodeAvailability, pendingHolderOf } from './gift-hold';
+import { visibleVariantName } from './variant-name';
 
 /** Una opción de la agenda (color) lista para ponerse en el carrito. */
 export type GiftAgendaOption = Omit<CartItem, 'quantity'> & { inStock: boolean };
@@ -54,7 +55,7 @@ export async function loadGiftRedemption(rawCode: string): Promise<GiftRedemptio
     productId: product.id,
     slug: product.slug,
     name: product.name,
-    variantName: variant.name && variant.name !== 'Default' ? variant.name : null,
+    variantName: visibleVariantName(variant.name),
     // Solo para mostrar en el carrito: el cobro siempre se recalcula en el servidor.
     priceAmount: effectivePrice(variant).priceAmount,
     currency: product.currency,

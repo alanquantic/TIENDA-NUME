@@ -6,6 +6,7 @@ import { toMinor } from './money';
 import { getShippingOptions, resolveShippingRate } from './shipping';
 import { effectivePrice } from './sale-price';
 import { effectiveMaxPerOrder } from './order-limits';
+import { visibleVariantName } from './variant-name';
 import { couponBaseMinor, thresholdSubtotalMinor } from './coupon-base';
 import type { CheckoutInput } from './validation';
 import { askNumerathumTrialDiscount } from './numerathum-trial-discount';
@@ -138,7 +139,7 @@ export async function priceLines(items: CartItemInput[]): Promise<{
       variantId: row.variantId,
       slug: row.slug,
       name: row.name,
-      variantName: row.variantName,
+      variantName: visibleVariantName(row.variantName),
       variantAttributes: (row.variantAttributes as Record<string, unknown>) ?? {},
       sku: row.sku,
       type: row.type,

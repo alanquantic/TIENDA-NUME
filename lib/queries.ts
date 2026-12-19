@@ -3,6 +3,7 @@ import { unstable_cache } from 'next/cache';
 import { and, asc, desc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { db } from './db';
 import { groupCatalogSections } from './catalog-sections';
+import { visibleVariantName } from './variant-name';
 import {
   categories,
   digitalAssets,
@@ -279,7 +280,7 @@ function toCartData(r: CartRow): CartVariantData {
     productId: r.productId,
     slug: r.slug,
     name: r.name,
-    variantName: r.variantName && r.variantName !== 'Default' ? r.variantName : null,
+    variantName: visibleVariantName(r.variantName),
     // Precio vigente: así el carrito se actualiza cuando una oferta empieza o termina.
     priceAmount: effectivePrice(r).priceAmount,
     currency: r.currency,

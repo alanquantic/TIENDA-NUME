@@ -19,6 +19,7 @@ import { isProtectedUrl, pdfPasswordFor } from '@/lib/protected-files';
 import { NUME_SITE_URL } from '@/lib/nume-site';
 import { AccountLogoutButton } from '@/components/account-logout-button';
 import { AccountResendVerification } from '@/components/account-resend-verification';
+import { visibleVariantName } from '@/lib/variant-name';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Mi cuenta', robots: { index: false } };
@@ -249,7 +250,7 @@ export default async function AccountPage() {
                       <li key={item.id} className="flex items-baseline justify-between gap-3">
                         <span>
                           {item.name}
-                          {item.variantName ? ` — ${item.variantName}` : ''}
+                          {visibleVariantName(item.variantName) ? ` — ${visibleVariantName(item.variantName)}` : ''}
                           {item.quantity > 1 ? ` × ${item.quantity}` : ''}
                         </span>
                         <span className="shrink-0 text-[hsl(var(--muted-foreground))]">
