@@ -14,7 +14,6 @@ import { ProductGallery } from '@/components/product-gallery';
 import { ProductImageSelection } from '@/components/product-image-selection';
 import { variantImage } from '@/lib/variant-image';
 import { ProductTrust } from '@/components/product-trust';
-import { ProductCountdown } from '@/components/product-countdown';
 import { SaleCountdown } from '@/components/sale-countdown';
 import { getAvailablePaymentMethods } from '@/lib/payments/settings';
 import { ProductDescription } from '@/components/product-description';
@@ -524,7 +523,6 @@ export default async function ProductPage({ params }: { params: { slug: string }
             />
           </div>
 
-          {product.slug === 'agenda-numerologica-2027' && <ProductCountdown />}
           <ProductTrust type={product.type} paymentMethods={paymentMethods.map(({ method, label }) => ({ method, label }))} />
 
           {product.type === 'digital' &&
