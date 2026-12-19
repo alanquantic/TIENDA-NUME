@@ -3,6 +3,7 @@ import { formatDecimal } from './money';
 import { GIFT_CODE_EXPIRES_LABEL, isGiftCode, maskGiftCode, type GiftCardLinks } from './gift-code';
 import { isGiftBalanceCode, type GiftBalanceCard } from './gift-balance';
 import { POSTAL_NAVIDAD_URL, isPostalNavidadActive } from './navidad';
+import { visibleVariantName } from './variant-name';
 
 // Paleta de tienda.numerologia-cotidiana.com en HEX para correo (los clientes no leen variables CSS).
 const BRAND = {
@@ -210,6 +211,12 @@ function layout(opts: {
 </html>`;
 }
 
+/** Nombre de la variante ya escapado dentro de `wrap`; vacío si el producto no tiene variaciones. */
+function variantSuffix(name: string | null | undefined, wrap: (escaped: string) => string): string {
+  const variant = visibleVariantName(name);
+  return variant ? wrap(esc(variant)) : '';
+}
+
 /** `maskCodes`: avisos internos, donde el código de una tarjeta de regalo va enmascarado. */
 function itemsTable(data: OrderEmailData, opts: { maskCodes?: boolean } = {}): string {
   const codeLabel = (code: string) => esc(opts.maskCodes ? maskGiftCode(code) : code);
@@ -218,7 +225,7 @@ function itemsTable(data: OrderEmailData, opts: { maskCodes?: boolean } = {}): s
       (item) => `
       <tr>
         <td style="padding:10px 0;border-bottom:1px solid ${BRAND.border};font-size:14px;color:${BRAND.text};">
-          ${esc(item.name)}${item.variantName ? ` <span style="color:${BRAND.muted};">— ${esc(item.variantName)}</span>` : ''}
+          ${esc(item.name)}${variantSuffix(item.variantName, (v) => ` <span style="color:${BRAND.muted};">— ${v}</span>`)}
           <span style="color:${BRAND.muted};font-size:12px;"> × ${item.quantity}</span>
           <span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;background:${BRAND.soft};color:${BRAND.purple};font-size:10px;text-transform:uppercase;letter-spacing:.4px;">${item.type === 'digital' ? 'Digital' : 'Físico'}</span>
         </td>
@@ -897,7 +904,7 @@ export function renderCartRecovery(data: CartRecoveryEmailData): { subject: stri
   const list = data.items
     .map(
       (item) =>
-        `<li style="margin-bottom:4px;">${esc(item.name)}${item.variantName ? ` <span style="color:${BRAND.muted};">(${esc(item.variantName)})</span>` : ''} <span style="color:${BRAND.muted};">× ${item.quantity}</span></li>`,
+        `<li style="margin-bottom:4px;">${esc(item.name)}${variantSuffix(item.variantName, (v) => ` <span style="color:${BRAND.muted};">(${v})</span>`)} <span style="color:${BRAND.muted};">× ${item.quantity}</span></li>`,
     )
     .join('');
 

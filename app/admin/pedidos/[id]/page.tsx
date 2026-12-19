@@ -34,6 +34,7 @@ import { giftCodeHoldOf, giftHoldTransfersOf } from '@/lib/gift-hold';
 import { paymentHoldOf, paymentHoldReasonText } from '@/lib/payment-hold';
 import { giftRevocationsOf } from '@/lib/gift-revoke';
 import { maskGiftCode } from '@/lib/gift-code';
+import { visibleVariantName } from '@/lib/variant-name';
 
 export const dynamic = 'force-dynamic';
 
@@ -600,7 +601,7 @@ export default async function OrderDetail({ params }: { params: { id: string } }
               <tr key={i.id}>
                 <td className="px-4 py-3">
                   {i.name}
-                  {i.variantName ? ` — ${i.variantName}` : ''}
+                  {visibleVariantName(i.variantName) ? ` — ${visibleVariantName(i.variantName)}` : ''}
                   <span className="text-[hsl(var(--muted-foreground))]"> × {i.quantity}</span>
                   <span className="ml-2 rounded-full bg-[hsl(var(--muted))] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-[hsl(var(--muted-foreground))]">
                     {ITEM_KIND_LABEL[i.kind]}

@@ -1,6 +1,7 @@
 // Secciones del home a partir del catálogo. Las usan el home y el footer, así
 // los enlaces del footer (/#cat-<slug>) siempre apuntan a una sección que existe.
 import type { CatalogCard } from './queries';
+import { GIFT_BALANCE_SLUG } from './gift-balance';
 
 export type CatalogSection = { slug: string; name: string; items: CatalogCard[] };
 
@@ -18,9 +19,15 @@ const SECTION_ORDER = [
 ];
 
 // Sección destacada al inicio del home: todo producto activo con "2027" en su
-// slug (agendas, preventas y lo que se agregue de esa colección). Esos
-// productos ya no se repiten en su categoría.
+// slug (agendas, preventas y lo que se agregue de esa colección) y la tarjeta
+// de regalo de saldo, que va junto a la de la agenda. Esos productos ya no se
+// repiten en su categoría.
 const FEATURED = { slug: 'coleccion-2027', name: 'Colección 2027', match: /2027/ };
+const FEATURED_EXTRA_SLUGS: ReadonlySet<string> = new Set([GIFT_BALANCE_SLUG]);
+
+export function isFeaturedSlug(slug: string): boolean {
+  return FEATURED.match.test(slug) || FEATURED_EXTRA_SLUGS.has(slug);
+}
 
 export function groupCatalogSections(
   products: CatalogCard[],
@@ -31,7 +38,7 @@ export function groupCatalogSections(
   const uncategorized: CatalogCard[] = [];
   const featured: CatalogCard[] = [];
   for (const p of products) {
-    if (FEATURED.match.test(p.slug)) {
+    if (isFeaturedSlug(p.slug)) {
       featured.push(p);
     } else if (p.categorySlug && p.categoryName) {
       const g = groups.get(p.categorySlug) ?? { slug: p.categorySlug, name: p.categoryName, items: [] };

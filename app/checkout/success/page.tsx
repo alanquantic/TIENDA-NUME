@@ -37,6 +37,7 @@ import {
   issuedGiftCards,
 } from '@/lib/gift-code';
 import { POSTAL_NAVIDAD_URL, isPostalNavidadActive } from '@/lib/navidad';
+import { visibleVariantName } from '@/lib/variant-name';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Tu pedido', robots: { index: false } };
@@ -146,7 +147,7 @@ export default async function SuccessPage() {
       ? items.map((it) => ({
           item_id: it.variantId ?? it.id,
           item_name: it.name,
-          item_variant: it.variantName ?? undefined,
+          item_variant: visibleVariantName(it.variantName) ?? undefined,
           price: Number.parseFloat(it.unitAmount ?? it.totalAmount ?? '0') || 0,
           quantity: Number(it.quantity ?? 1),
           currency: order.currency,
@@ -428,7 +429,7 @@ export default async function SuccessPage() {
                       {item.name}
                     </p>
                     <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">
-                      {item.variantName ? `${item.variantName} · ` : ''}Cantidad: {item.quantity}
+                      {[visibleVariantName(item.variantName), `Cantidad: ${item.quantity}`].filter(Boolean).join(' · ')}
                     </p>
                   </div>
                 </div>
