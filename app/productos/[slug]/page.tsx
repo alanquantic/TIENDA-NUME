@@ -30,7 +30,7 @@ import { isAdminAuthed } from '@/lib/admin-auth';
 import { adminHref } from '@/lib/admin-path';
 import { NUMERATHUM_PLANS, NUMERATHUM_SCREENSHOTS } from '@/lib/numerathum-plans';
 import { config } from '@/lib/config';
-import { catalogImages, productMetaTags } from '@/lib/meta-catalog';
+import { catalogImages, metaImageUrl, productMetaTags } from '@/lib/meta-catalog';
 import {
   jsonLdString,
   metaDescription,
@@ -311,7 +311,11 @@ export async function generateMetadata({
     metaDescription(product.description ? getDisplayDescription(product.slug, product.description) : null) ||
     undefined;
   const path = `/productos/${product.slug}`;
-  const images = catalogImages(product, config.appUrl).slice(0, 4);
+  // WhatsApp y Facebook no siempre muestran WebP al compartir: se mandan en JPG
+  // con el mismo convertidor del catálogo de Meta (JPG/PNG pasan tal cual).
+  const images = catalogImages(product, config.appUrl)
+    .slice(0, 4)
+    .map((url) => metaImageUrl(url, config.appUrl));
   return {
     title: product.name,
     description,
@@ -451,7 +455,9 @@ export default async function ProductPage({ params }: { params: { slug: string }
           value={gaItem.price ?? 0}
         />
       ) : null}
-      <ProductImageSelection key={product.id} initialImage={variantOptions[0]?.image ?? images[0] ?? null}>
+      {/* Abre con la portada de la galería (p. ej. la foto de temporada); al
+          elegir un color se muestra la foto de ese color. */}
+      <ProductImageSelection key={product.id} initialImage={images[0] ?? variantOptions[0]?.image ?? null}>
       <div className="grid gap-10 md:grid-cols-2">
         <ProductGallery images={images} name={product.name} fit={categorySlug === 'planes-numerathum' ? 'contain' : 'cover'} />
 
