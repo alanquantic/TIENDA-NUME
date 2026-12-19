@@ -272,14 +272,6 @@ export function giftBalanceRemainderOf(metadata: unknown): IssuedGiftBalance | n
   return isIssuedGiftBalance(entry) ? entry : null;
 }
 
-/**
- * Un pedido que pagó parte con un código que, al confirmarse el pago, ya se
- * había usado en otro pedido (dos pedidos a la vez con el mismo código).
- */
-export function giftBalanceConflictOf(metadata: unknown): boolean {
-  return (metadata as { giftBalanceConflict?: unknown } | null)?.giftBalanceConflict === true;
-}
-
 /** Lo que muestran el correo y la página de éxito de un código de saldo. */
 export type GiftBalanceCard = { code: string; amount: string; expiresLabel: string };
 

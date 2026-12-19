@@ -3,6 +3,7 @@
 export const EMAIL_KIND_LABEL: Record<string, string> = {
   order_confirmation: 'Confirmación de compra',
   order_notification: 'Aviso interno de compra',
+  order_held: 'Aviso interno de pedido retenido',
   order_failed: 'Pago no completado',
   report_ready: 'Reporte listo',
   cart_recovery: 'Carrito abandonado',

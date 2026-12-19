@@ -2,6 +2,7 @@ import { and, asc, eq, gt, lt, sql } from 'drizzle-orm';
 import { db } from '../db';
 import { orders, type Order } from '../db/schema';
 import { notifyOrderFailed } from '../fulfillment';
+import { cancelPendingOrder } from '../gift-hold';
 import { completeOrderPayment } from './complete';
 import { searchMpPaymentsForOrder } from './mercadopago';
 import { capturePpOrder, getPpOrder } from './paypal';
@@ -128,12 +129,9 @@ export async function expireAbandonedOrders(): Promise<{
       continue;
     }
 
-    const cancelled = await db
-      .update(orders)
-      .set({ status: 'cancelled', cancelledAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(orders.id, order.id), eq(orders.status, 'pending')))
-      .returning({ id: orders.id });
-    if (cancelled.length === 0) continue; // se pagó mientras tanto
+    // Cancela y, en la misma transacción, libera la tarjeta de regalo apartada.
+    const cancelled = await cancelPendingOrder(db, order.id);
+    if (!cancelled) continue; // se pagó mientras tanto
     stats.cancelados++;
 
     const recent = Date.now() - order.createdAt.getTime() < NOTIFY_WITHIN_MS;

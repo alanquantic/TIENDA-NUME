@@ -15,8 +15,8 @@ export class PaymentMismatchError extends Error {
 /**
  * Marca un pedido como pagado tras confirmar el cobro con la pasarela.
  * Verifica que el monto y la moneda cobrados coincidan con el pedido antes de
- * entregar nada. Idempotente: `fulfillOrder` ignora pedidos que ya no están
- * pendientes, así que webhook y retorno del cliente pueden llamar ambos.
+ * entregar nada. Idempotente: `fulfillOrder` ignora pedidos ya pagados (o
+ * retenidos), así que webhook y retorno del cliente pueden llamar ambos.
  */
 export async function completeOrderPayment(
   orderId: string,
@@ -48,5 +48,8 @@ export async function completeOrderPayment(
     );
   }
 
-  await fulfillOrder(orderId, { paymentIntentId: payment.paymentId });
+  // latePayment: un pago confirmado también se procesa si el pedido ya se
+  // canceló (llegó tarde). Si su tarjeta de regalo ya no está libre, el pedido
+  // queda retenido en lugar de entregarse.
+  await fulfillOrder(orderId, { paymentIntentId: payment.paymentId, latePayment: true });
 }

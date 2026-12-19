@@ -22,6 +22,7 @@ import {
   giftShippingMinor,
   isGiftCode,
 } from './gift-code';
+import { GIFT_HOLD_MESSAGES, giftCodeAvailability, pendingHolderOf } from './gift-hold';
 import {
   GIFT_BALANCE_MESSAGES,
   giftBalanceCoverageMinor,
@@ -276,8 +277,8 @@ async function applyDiscount(
   email?: string | null,
 ): Promise<AppliedDiscount> {
   const normalized = code.trim().toUpperCase();
-  if (isGiftCode(normalized)) return applyGiftCode(normalized, lines);
-  if (isGiftBalanceCode(normalized)) return applyGiftBalance(normalized, lines);
+  if (isGiftCode(normalized)) return applyGiftCode(normalized, lines, email);
+  if (isGiftBalanceCode(normalized)) return applyGiftBalance(normalized, lines, email);
   const [row] = await db
     .select()
     .from(discountCodes)
@@ -336,9 +337,20 @@ async function applyDiscount(
  * el envío estándar. Lo demás del carrito (otra agenda, otros productos, la
  * propia tarjeta de regalo) se paga normal.
  */
-async function applyGiftCode(code: string, lines: PricedLine[]): Promise<AppliedDiscount> {
+/**
+ * Una tarjeta de regalo con sus usos agotados puede estar solo apartada por un
+ * pedido pendiente: se avisa distinto, y si el pedido es del mismo correo vale
+ * (el checkout le pasa el apartado al pedido nuevo).
+ */
+async function giftCodeRowStatus(code: string, email?: string | null) {
   const [row] = await db.select().from(discountCodes).where(eq(discountCodes.code, code)).limit(1);
-  const problem = giftCodeProblem(row);
+  const holder = row && giftCodeProblem(row) === 'used' ? await pendingHolderOf(db, code) : null;
+  return { row, problem: giftCodeAvailability(row, holder?.customerEmail ?? null, email) };
+}
+
+async function applyGiftCode(code: string, lines: PricedLine[], email?: string | null): Promise<AppliedDiscount> {
+  const { problem } = await giftCodeRowStatus(code, email);
+  if (problem === 'held') throw new PricingError(GIFT_HOLD_MESSAGES.held);
   if (problem) throw new PricingError(GIFT_CODE_MESSAGES[problem]);
   const amountMinor = giftCoverageMinor(lines);
   if (amountMinor == null) throw new PricingError(GIFT_CODE_MESSAGES.needsAgenda);
@@ -350,9 +362,9 @@ async function applyGiftCode(code: string, lines: PricedLine[]): Promise<Applied
  * aceptan (no la Agenda 2027, los paquetes, el libro ni las tarjetas de regalo).
  * El envío y lo demás del carrito se pagan normal.
  */
-async function applyGiftBalance(code: string, lines: PricedLine[]): Promise<AppliedDiscount> {
-  const [row] = await db.select().from(discountCodes).where(eq(discountCodes.code, code)).limit(1);
-  const problem = giftCodeProblem(row);
+async function applyGiftBalance(code: string, lines: PricedLine[], email?: string | null): Promise<AppliedDiscount> {
+  const { row, problem } = await giftCodeRowStatus(code, email);
+  if (problem === 'held') throw new PricingError(GIFT_HOLD_MESSAGES.held);
   if (problem || !row) throw new PricingError(GIFT_BALANCE_MESSAGES[problem ?? 'invalid']);
   const balanceMinor = giftBalanceOfRow(row);
   const amountMinor = giftBalanceCoverageMinor(lines, balanceMinor);

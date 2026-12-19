@@ -3,6 +3,7 @@ import { adminHref } from '@/lib/admin-path';
 import {
   renderOrderConfirmation,
   renderOrderFailed,
+  renderOrderHeldNotification,
   renderOrderNotification,
   type OrderEmailData,
 } from '@/lib/email-templates';
@@ -114,27 +115,44 @@ const balanceUseSample: OrderEmailData = {
 };
 
 // Vista previa de los templates (protegida por el middleware de /api/admin/*).
-// Uso: /api/admin/email-preview?type=confirmation  |  ?type=failed  |  ?type=notification  |  ?type=regalo  |  ?type=saldo  |  ?type=saldo-uso
+// Uso: /api/admin/email-preview?type=confirmation  |  ?type=failed  |  ?type=notification  |  ?type=retenido  |  ?type=regalo  |  ?type=saldo  |  ?type=saldo-uso
 export async function GET(req: Request) {
   const type = new URL(req.url).searchParams.get('type') ?? 'confirmation';
-  const { html } =
-    type === 'failed'
-      ? renderOrderFailed(sample)
-      : type === 'notification'
-        ? renderOrderNotification({
-            ...sample,
-            adminUrl: `${config.appUrl}${adminHref('/pedidos/ejemplo')}`,
-            provider: 'mercadopago',
-            isTest: false,
-            requiresInvoice: true,
-          })
-        : type === 'regalo'
-          ? renderOrderConfirmation(giftSample)
-          : type === 'saldo'
-            ? renderOrderConfirmation(balanceSample)
-            : type === 'saldo-uso'
-              ? renderOrderConfirmation(balanceUseSample)
-              : renderOrderConfirmation(sample);
+  const adminUrl = `${config.appUrl}${adminHref('/pedidos/ejemplo')}`;
+  const render = (): { html: string } => {
+    switch (type) {
+      case 'failed':
+        return renderOrderFailed(sample);
+      case 'notification':
+        return renderOrderNotification({
+          ...sample,
+          adminUrl,
+          provider: 'mercadopago',
+          isTest: false,
+          requiresInvoice: true,
+        });
+      case 'retenido':
+        return renderOrderHeldNotification({
+          ...balanceUseSample,
+          giftBalanceRemainder: null,
+          adminUrl,
+          provider: 'mercadopago',
+          isTest: false,
+          requiresInvoice: false,
+          paymentId: '1234567890',
+          latePayment: true,
+        });
+      case 'regalo':
+        return renderOrderConfirmation(giftSample);
+      case 'saldo':
+        return renderOrderConfirmation(balanceSample);
+      case 'saldo-uso':
+        return renderOrderConfirmation(balanceUseSample);
+      default:
+        return renderOrderConfirmation(sample);
+    }
+  };
+  const { html } = render();
   return new Response(html, {
     headers: { 'Content-Type': 'text/html; charset=utf-8' },
   });

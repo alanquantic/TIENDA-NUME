@@ -22,6 +22,7 @@ import { analyticsCouponLabel } from '@/lib/trial-discount';
 import { config } from '@/lib/config';
 import { GiftCardCodes } from '@/components/gift-card-codes';
 import { GiftBalanceCodes } from '@/components/gift-balance-codes';
+import { paymentHoldOf } from '@/lib/gift-hold';
 import {
   GIFT_BALANCE_BONUS_PCT,
   giftBalanceCard,
@@ -115,7 +116,9 @@ export default async function SuccessPage() {
   // Mercado Pago también regresa aquí con pagos en espera (OXXO, transferencia,
   // tarjeta en revisión): no se dice "pago aprobado" hasta que lo confirme el aviso.
   const isPending = order?.status === 'pending';
-  const isClosed = order?.status === 'cancelled' || order?.status === 'refunded';
+  // Cobrado pero retenido: la tarjeta de regalo ya no estaba libre al confirmarse el pago.
+  const isHeld = !!order && !!paymentHoldOf(order.metadata);
+  const isClosed = !isHeld && (order?.status === 'cancelled' || order?.status === 'refunded');
 
   // Tarjetas de regalo compradas en este pedido: sus códigos y enlaces.
   const giftCards =
@@ -199,19 +202,21 @@ export default async function SuccessPage() {
       <div className="text-center">
         <div
           className={`mx-auto flex h-16 w-16 items-center justify-center rounded-full text-3xl font-bold shadow-lg ${
-            isPending
+            isPending || isHeld
               ? 'bg-amber-500 text-white shadow-amber-500/25'
               : isClosed
                 ? 'bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]'
                 : 'bg-[hsl(var(--primary))] text-white shadow-[hsl(var(--primary))]/25'
           }`}
         >
-          {isPending ? '⏳' : isClosed ? '✕' : '✓'}
+          {isPending ? '⏳' : isHeld ? '!' : isClosed ? '✕' : '✓'}
         </div>
         <h1 className="mt-5 text-3xl font-bold tracking-tight sm:text-4xl">
           {isPending
             ? 'Tu pago está por confirmarse'
-            : isClosed
+            : isHeld
+              ? 'Recibimos tu pago y tu pedido está en revisión'
+              : isClosed
               ? 'Este pedido no se completó'
               : giftRedemption
                 ? '¡Tu regalo va en camino!'
@@ -232,6 +237,17 @@ export default async function SuccessPage() {
           </p>
         )}
       </div>
+
+      {isHeld && order && (
+        <div className="mt-8 rounded-xl border-2 border-amber-500/40 bg-amber-500/10 p-5 text-center">
+          <p className="text-base leading-relaxed">
+            La tarjeta de regalo que usaste en este pedido ya se había usado en otro pedido, así
+            que no pudimos completarlo automáticamente. Nuestro equipo ya recibió el aviso y te
+            escribirá a <strong>{order.customerEmail}</strong> para entregarte tu pedido o
+            reembolsarte lo que pagaste.
+          </p>
+        </div>
+      )}
 
       {isPending && order && (
         <div className="mt-8 rounded-xl border-2 border-amber-500/40 bg-amber-500/10 p-5 text-center">
@@ -354,7 +370,7 @@ export default async function SuccessPage() {
         </section>
       )}
 
-      {order && !isClosed && (
+      {order && !isClosed && !isHeld && (
         <section className="relative mt-10 overflow-hidden rounded-2xl border-2 border-[hsl(var(--primary))]/25 bg-[hsl(var(--card))] shadow-xl shadow-[hsl(var(--primary))]/10">
           <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-brand" />
           <div className="flex flex-col gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--primary-soft))]/50 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">

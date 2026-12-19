@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { discountCodes, products } from './db/schema';
 import { fromMinorToDecimalString, toMinor } from './money';
 import {
@@ -12,9 +12,7 @@ import {
   giftBalanceRemainderMinor,
   type IssuedGiftBalance,
 } from './gift-balance';
-
-/** Transacción de Drizzle (solo el tipo: este módulo no abre la conexión). */
-type Tx = Parameters<Parameters<(typeof import('./db'))['db']['transaction']>[0]>[0];
+import type { Tx } from './gift-hold';
 
 const MAX_COLLISIONS = 5;
 
@@ -92,50 +90,33 @@ export async function issueGiftBalances(
   return issued;
 }
 
-export type GiftBalanceRedemption =
-  /** El código quedó usado por este pedido; `remainder` es el código nuevo con lo que sobró. */
-  | { status: 'redeemed'; remainder: IssuedGiftBalance | null }
-  /** Otro pedido lo usó primero, o se desactivó antes de confirmarse el pago. */
-  | { status: 'conflict' };
-
 /**
- * Marca el código de saldo como usado por este pedido (solo si sigue libre y
- * activo: es atómico, dos pedidos a la vez no lo usan los dos) y emite el
- * remanente con el mismo vencimiento que el original.
+ * Emite el remanente de un código de saldo ya consumido por este pedido (al
+ * apartarse al crear el pedido, o al pagarse si era un pedido viejo): un código
+ * nuevo con lo que no se usó, con el mismo vencimiento que el original.
  */
-export async function redeemGiftBalance(
+export async function issueGiftBalanceRemainder(
   tx: Tx,
-  order: { discountCode: string; discountAmount: string },
-  now: Date = new Date(),
-): Promise<GiftBalanceRedemption> {
-  const [row] = await tx
-    .update(discountCodes)
-    .set({ timesRedeemed: sql`${discountCodes.timesRedeemed} + 1` })
-    .where(
-      and(
-        eq(discountCodes.code, order.discountCode),
-        eq(discountCodes.isActive, true),
-        sql`${discountCodes.timesRedeemed} < coalesce(${discountCodes.maxRedemptions}, 1)`,
-      ),
-    )
-    .returning({ value: discountCodes.value, expiresAt: discountCodes.expiresAt });
-  if (!row) return { status: 'conflict' };
-
-  const remainderMinor = giftBalanceRemainderMinor(giftBalanceOfRow(row), toMinor(order.discountAmount));
-  if (remainderMinor <= 0) return { status: 'redeemed', remainder: null };
+  input: {
+    code: string;
+    row: { value: string; expiresAt: Date | null };
+    usedAmount: string;
+    now?: Date;
+  },
+): Promise<IssuedGiftBalance | null> {
+  const now = input.now ?? new Date();
+  const remainderMinor = giftBalanceRemainderMinor(giftBalanceOfRow(input.row), toMinor(input.usedAmount));
+  if (remainderMinor <= 0) return null;
 
   // El remanente vence cuando vencía el original (sin fecha, a 12 meses de hoy).
-  const expiresAt = row.expiresAt ?? giftBalanceExpiresAt(now);
+  const expiresAt = input.row.expiresAt ?? giftBalanceExpiresAt(now);
   const code = await insertGiftBalanceCode(tx, remainderMinor, expiresAt);
   return {
-    status: 'redeemed',
-    remainder: {
-      code,
-      amount: fromMinorToDecimalString(remainderMinor),
-      paid: null,
-      expiresAt: expiresAt.toISOString(),
-      issuedAt: now.toISOString(),
-      from: order.discountCode,
-    },
+    code,
+    amount: fromMinorToDecimalString(remainderMinor),
+    paid: null,
+    expiresAt: expiresAt.toISOString(),
+    issuedAt: now.toISOString(),
+    from: input.code,
   };
 }

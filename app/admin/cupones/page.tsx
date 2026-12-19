@@ -110,8 +110,10 @@ export default async function AdminCoupons() {
           </summary>
           <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
             Cada código vale por una Agenda 2027 con envío estándar y se genera solo al pagarse una
-            tarjeta de regalo. Para cancelar una tarjeta (por ejemplo, si se reembolsa su compra),
-            edítala y desactívala. No cambies su descuento ni su producto.
+            tarjeta de regalo. Un código aparece como canjeado desde que alguien lo aparta en un
+            pedido; si ese pedido no se paga, vuelve a quedar libre. Para cancelar una tarjeta (por
+            ejemplo, si se reembolsa su compra), edítala y desactívala. No cambies su descuento ni
+            su producto.
           </p>
           <ul className="mt-3 divide-y divide-[hsl(var(--border))] text-sm">
             {giftRows.map((c) => (
@@ -153,9 +155,10 @@ export default async function AdminCoupons() {
           </summary>
           <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
             Cada código es saldo de un solo uso (su monto es el descuento) y se genera al pagarse una
-            tarjeta de saldo o, con lo que sobró, al pagarse un pedido que usó saldo. Para cancelar
-            uno (por ejemplo, si se reembolsa su compra), edítalo y desactívalo. No cambies su monto,
-            su alcance ni su número de usos.
+            tarjeta de saldo o, con lo que sobró, al pagarse un pedido que usó saldo. Un código
+            aparece como usado desde que alguien lo aparta en un pedido; si ese pedido no se paga,
+            vuelve a quedar libre. Para cancelar uno (por ejemplo, si se reembolsa su compra),
+            edítalo y desactívalo. No cambies su monto, su alcance ni su número de usos.
           </p>
           <ul className="mt-3 divide-y divide-[hsl(var(--border))] text-sm">
             {balanceRows.map((c) => (

@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { PgDialect } from 'drizzle-orm/pg-core';
-import type { SQL } from 'drizzle-orm';
 import {
   GIFT_BALANCE_AMOUNTS_MINOR,
   GIFT_BALANCE_ANALYTICS_LABEL,
@@ -16,7 +14,6 @@ import {
   giftBalanceBonusActive,
   giftBalanceCard,
   giftBalanceCodeRow,
-  giftBalanceConflictOf,
   giftBalanceCoverageMinor,
   giftBalanceExpiresAt,
   giftBalanceForPaidMinor,
@@ -29,7 +26,11 @@ import {
   issuedGiftBalances,
   type IssuedGiftBalance,
 } from '../lib/gift-balance';
-import { generateGiftBalanceCode, issueGiftBalances, redeemGiftBalance } from '../lib/gift-balance-issue';
+import {
+  generateGiftBalanceCode,
+  issueGiftBalanceRemainder,
+  issueGiftBalances,
+} from '../lib/gift-balance-issue';
 import {
   GIFT_AGENDA_MAX_PER_ORDER,
   GIFT_AGENDA_SLUG,
@@ -285,16 +286,14 @@ describe('privacidad del código', () => {
 });
 
 // ───────────────────────────────────────────────────────────────
-// Transacción falsa: discount_codes en memoria, con el candado del UPDATE.
+// Transacción falsa: lo que se inserta en discount_codes, en memoria.
 // ───────────────────────────────────────────────────────────────
 
 type Row = ReturnType<typeof giftBalanceCodeRow> & { timesRedeemed: number };
-const dialect = new PgDialect();
 
 function fakeDb(balanceProductIds: string[], collisions = 0) {
   const codes = new Map<string, Row>();
   const inserted: Row[] = [];
-  const conditions: string[] = [];
   let pendingCollisions = collisions;
   const tx = {
     select: () => ({
@@ -316,27 +315,8 @@ function fakeDb(balanceProductIds: string[], collisions = 0) {
         }),
       }),
     }),
-    // UPDATE ... SET timesRedeemed + 1 WHERE code AND isActive AND timesRedeemed < max RETURNING value, expiresAt.
-    // La condición real se registra (para revisarla) y se aplica aquí igual que en Postgres.
-    update: () => ({
-      set: () => ({
-        where: (condition: SQL) => {
-          conditions.push(dialect.sqlToQuery(condition).sql);
-          const params = dialect.sqlToQuery(condition).params;
-          const code = params.find((p) => typeof p === 'string' && isGiftBalanceCode(p)) as string;
-          return {
-            returning: async () => {
-              const row = codes.get(code);
-              if (!row || !row.isActive || row.timesRedeemed >= (row.maxRedemptions ?? 1)) return [];
-              row.timesRedeemed += 1;
-              return [{ value: row.value, expiresAt: row.expiresAt }];
-            },
-          };
-        },
-      }),
-    }),
   };
-  return { codes, inserted, conditions, tx: tx as unknown as Parameters<typeof issueGiftBalances>[0] };
+  return { codes, inserted, tx: tx as unknown as Parameters<typeof issueGiftBalances>[0] };
 }
 
 describe('emisión de códigos de saldo al pagarse el pedido', () => {
@@ -418,64 +398,44 @@ describe('emisión de códigos de saldo al pagarse el pedido', () => {
   });
 });
 
-describe('uso del saldo al pagarse el pedido', () => {
-  const issuedAt = new Date('2026-12-20T18:00:00.000Z');
+describe('remanente del saldo al pagarse el pedido', () => {
   const expiresAt = new Date('2027-12-20T18:00:00.000Z');
   const usedAt = new Date('2027-02-01T18:00:00.000Z');
+  const row = { value: '1150.00', expiresAt };
 
-  function withCode(balanceMinor: number, overrides: Partial<Row> = {}) {
-    const db = fakeDb([]);
-    const row = { ...giftBalanceCodeRow(SAMPLE, balanceMinor, expiresAt), timesRedeemed: 0, ...overrides };
-    db.codes.set(SAMPLE, row);
-    return db;
-  }
-
-  it('sobra saldo: lo marca usado y emite un código nuevo con el resto y el mismo vencimiento', async () => {
-    const { tx, codes } = withCode(115_000);
-    const result = await redeemGiftBalance(tx, { discountCode: SAMPLE, discountAmount: '450.00' }, usedAt);
-    assert.equal(result.status, 'redeemed');
-    assert.ok(result.status === 'redeemed' && result.remainder);
-    const remainder = result.remainder!;
+  it('sobra saldo: emite un código nuevo con el resto y el mismo vencimiento', async () => {
+    const { tx, codes } = fakeDb([]);
+    const remainder = await issueGiftBalanceRemainder(tx, { code: SAMPLE, row, usedAmount: '450.00', now: usedAt });
+    assert.ok(remainder);
     assert.equal(remainder.amount, '700.00');
     assert.equal(remainder.expiresAt, expiresAt.toISOString());
     assert.equal(remainder.from, SAMPLE);
     assert.equal(remainder.paid, null);
     assert.notEqual(remainder.code, SAMPLE);
     assert.equal(isGiftBalanceCode(remainder.code), true);
-    assert.equal(codes.get(SAMPLE)!.timesRedeemed, 1);
     assert.equal(codes.get(remainder.code)!.value, '700.00');
     assert.equal(codes.get(remainder.code)!.expiresAt, expiresAt);
-    assert.ok(issuedAt < usedAt);
+    assert.equal(codes.get(remainder.code)!.maxRedemptions, 1);
   });
 
   it('usa todo el saldo: no emite remanente', async () => {
-    const { tx, inserted } = withCode(28_750);
-    const result = await redeemGiftBalance(tx, { discountCode: SAMPLE, discountAmount: '287.50' }, usedAt);
-    assert.deepEqual(result, { status: 'redeemed', remainder: null });
+    const { tx, inserted } = fakeDb([]);
+    assert.equal(
+      await issueGiftBalanceRemainder(tx, { code: SAMPLE, row: { value: '287.50', expiresAt }, usedAmount: '287.50', now: usedAt }),
+      null,
+    );
     assert.equal(inserted.length, 0);
   });
 
-  it('el candado exige que el código siga activo y sin usar', async () => {
-    const { tx, conditions } = withCode(28_750);
-    await redeemGiftBalance(tx, { discountCode: SAMPLE, discountAmount: '100.00' }, usedAt);
-    assert.match(conditions[0], /"is_active" = \$\d/);
-    assert.match(conditions[0], /"times_redeemed" < coalesce\("discount_codes"\."max_redemptions", 1\)/);
-  });
-
-  it('dos pedidos a la vez con el mismo código: solo el primero lo usa', async () => {
-    const { tx, codes } = withCode(115_000);
-    const [first, second] = await Promise.all([
-      redeemGiftBalance(tx, { discountCode: SAMPLE, discountAmount: '1150.00' }, usedAt),
-      redeemGiftBalance(tx, { discountCode: SAMPLE, discountAmount: '1150.00' }, usedAt),
-    ]);
-    assert.deepEqual([first.status, second.status].sort(), ['conflict', 'redeemed']);
-    assert.equal(codes.get(SAMPLE)!.timesRedeemed, 1);
-  });
-
-  it('un código desactivado antes del pago no se usa', async () => {
-    const { tx } = withCode(115_000, { isActive: false });
-    const result = await redeemGiftBalance(tx, { discountCode: SAMPLE, discountAmount: '100.00' }, usedAt);
-    assert.deepEqual(result, { status: 'conflict' });
+  it('un código sin vencimiento deja un remanente a 12 meses', async () => {
+    const { tx } = fakeDb([]);
+    const remainder = await issueGiftBalanceRemainder(tx, {
+      code: SAMPLE,
+      row: { value: '500.00', expiresAt: null },
+      usedAmount: '100.00',
+      now: usedAt,
+    });
+    assert.equal(remainder?.expiresAt, '2028-02-01T18:00:00.000Z');
   });
 
   it('el pedido en $0 que pierde la carrera se cancela con un aviso de saldo', () => {
@@ -500,8 +460,6 @@ describe('lo que queda guardado en el pedido', () => {
     assert.deepEqual(issuedGiftBalances(null), []);
     assert.deepEqual(giftBalanceRemainderOf({ giftBalanceRemainder: entry }), entry);
     assert.equal(giftBalanceRemainderOf({ giftBalanceRemainder: { code: 'X' } }), null);
-    assert.equal(giftBalanceConflictOf({ giftBalanceConflict: true }), true);
-    assert.equal(giftBalanceConflictOf({}), false);
   });
 
   it('muestra el vencimiento en hora de CDMX', () => {

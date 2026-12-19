@@ -30,6 +30,7 @@ import { OFFICE_PAYMENT_LABEL, type OfficePaymentMethod } from '@/lib/office/ord
 import { OFFICE_SYSTEM_LABEL, isOfficeSystem } from '@/lib/office/systems';
 import { giftBalancesForAdmin, giftCardsForAdmin } from '@/lib/gift-admin';
 import { giftBalanceExpiryLabel } from '@/lib/gift-balance';
+import { giftCodeHoldOf, paymentHoldOf } from '@/lib/gift-hold';
 
 export const dynamic = 'force-dynamic';
 
@@ -131,6 +132,9 @@ export default async function OrderDetail({ params }: { params: { id: string } }
     .where(eq(downloadGrants.orderId, order.id));
 
   const [gift, balance] = await Promise.all([giftCardsForAdmin(order), giftBalancesForAdmin(order)]);
+  // Tarjeta de regalo apartada por este pedido pendiente, o pedido cobrado y retenido.
+  const giftHold = giftCodeHoldOf(order.metadata);
+  const paymentHold = paymentHoldOf(order.metadata);
 
   const addr = (order.shippingAddress ?? null) as Address | null;
   const billing = (order.billingInfo ?? null) as Billing | null;
@@ -149,7 +153,7 @@ export default async function OrderDetail({ params }: { params: { id: string } }
             </span>
           )}
           <span className="rounded-full border border-[hsl(var(--border))] px-3 py-1 text-sm">
-            {order.status}
+            {paymentHold ? 'retenido' : order.status}
           </span>
         </div>
       </div>
@@ -157,6 +161,26 @@ export default async function OrderDetail({ params }: { params: { id: string } }
         {fmtDate.format(order.createdAt)}
         {order.paidAt ? ` · pagado ${fmtDate.format(order.paidAt)}` : ''}
       </p>
+
+      {paymentHold && (
+        <div className="mt-6 rounded-xl border-2 border-red-600/50 bg-red-600/10 p-4 text-sm leading-relaxed">
+          <p className="text-base font-semibold text-red-700 dark:text-red-400">
+            Cobrado y retenido: este pedido no se entregó
+          </p>
+          <p className="mt-1">
+            Se cobraron {formatDecimal(paymentHold.amount, order.currency)}
+            {paymentHold.paymentId ? <> (pago <span className="font-mono">{paymentHold.paymentId}</span>)</> : null}{' '}
+            {paymentHold.late ? 'cuando el pedido ya estaba cancelado, ' : ''}pero la tarjeta de regalo{' '}
+            <span className="font-mono">{paymentHold.code}</span> ya se había usado en otro pedido, o se
+            desactivó o venció. No se activó ningún producto ni se generaron descargas, reportes o
+            correo al cliente.
+          </p>
+          <p className="mt-2 font-semibold">
+            Reembolsar lo cobrado o entregar a mano (por ejemplo, con una venta de oficina en
+            cortesía) y avisarle al cliente.
+          </p>
+        </div>
+      )}
 
       <div className="mt-8 grid md:grid-cols-2 gap-6">
         <Card title="Cliente">
@@ -171,6 +195,12 @@ export default async function OrderDetail({ params }: { params: { id: string } }
           <Row k="Checkout ID" v={order.externalCheckoutId ?? '—'} />
           <Row k="Payment Intent" v={order.externalPaymentIntentId ?? '—'} />
           <Row k="Cupón" v={order.discountCode ?? '—'} />
+          {giftHold && order.status === 'pending' && (
+            <p className="mt-2 text-sm">
+              La tarjeta de regalo quedó apartada para este pedido. Si no se paga y se cancela, se
+              libera sola.
+            </p>
+          )}
           {gift.purchasedIn && (
             <p className="mt-2 text-sm">
               Canje de una tarjeta de regalo comprada en el pedido{' '}
@@ -208,13 +238,6 @@ export default async function OrderDetail({ params }: { params: { id: string } }
                   (vence el {giftBalanceExpiryLabel(balance.usedHere.remainder.expiresAt)}).
                 </p>
               )}
-              {balance.usedHere.conflict && (
-                <p className="text-amber-600">
-                  ⚠ Al confirmarse el pago, este código ya se había usado en otro pedido (o estaba
-                  desactivado). El pedido se entregó con el descuento, pero no se emitió remanente.
-                  Revisa el caso.
-                </p>
-              )}
             </div>
           )}
         </Card>
@@ -241,6 +264,14 @@ export default async function OrderDetail({ params }: { params: { id: string } }
                       {card.redeemedBy.remainder
                         ? ` · sobró ${formatDecimal(card.redeemedBy.remainder.amount, order.currency)} (${card.redeemedBy.remainder.code})`
                         : ''}
+                    </span>
+                  ) : card.heldBy ? (
+                    <span className="text-amber-600">
+                      Apartada en{' '}
+                      <Link href={adminHref(`/pedidos/${card.heldBy.id}`)} className="underline underline-offset-4">
+                        {card.heldBy.number}
+                      </Link>{' '}
+                      (sin pagar)
                     </span>
                   ) : card.active ? (
                     <span className="text-green-600">Sin usar</span>
@@ -271,6 +302,14 @@ export default async function OrderDetail({ params }: { params: { id: string } }
                       <Link href={adminHref(`/pedidos/${card.redeemedBy.id}`)} className="underline underline-offset-4">
                         {card.redeemedBy.number}
                       </Link>
+                    </span>
+                  ) : card.heldBy ? (
+                    <span className="text-amber-600">
+                      Apartada en{' '}
+                      <Link href={adminHref(`/pedidos/${card.heldBy.id}`)} className="underline underline-offset-4">
+                        {card.heldBy.number}
+                      </Link>{' '}
+                      (sin pagar)
                     </span>
                   ) : card.active ? (
                     <span className="text-green-600">Sin canjear</span>

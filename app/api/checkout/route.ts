@@ -11,6 +11,13 @@ import { fromMinorToDecimalString } from '@/lib/money';
 import { checkoutSchema } from '@/lib/validation';
 import { fulfillOrder } from '@/lib/fulfillment';
 import { GiftCodeAlreadyRedeemedError } from '@/lib/gift-code';
+import {
+  cancelPendingOrder,
+  giftHoldUnavailableMessage,
+  holdGiftCodeForCheckout,
+  isHoldableCode,
+  type GiftCodeHold,
+} from '@/lib/gift-hold';
 import { getAvailablePaymentMethods, PAYMENT_METHOD_LABEL } from '@/lib/payments/settings';
 import { createMpPreference } from '@/lib/payments/mercadopago';
 import { createPpOrder } from '@/lib/payments/paypal';
@@ -20,6 +27,9 @@ import { identityCookies } from '@/lib/meta-identity';
 import { buildReportMetas } from '@/lib/report-metas';
 
 export const runtime = 'nodejs';
+
+/** La tarjeta de regalo no se pudo apartar al crear el pedido (deshace la transacción). */
+class GiftCodeUnavailableError extends Error {}
 
 const MAX_PENDING_PER_EMAIL = 5;
 const PENDING_WINDOW_MS = 60 * 60 * 1000;
@@ -157,62 +167,88 @@ export async function POST(req: Request) {
     country: input.shippingAddress?.country ?? metaCtx.country ?? 'mx',
   });
 
-  // 2) Crear pedido pending + ítems (snapshot inmutable).
+  // 2) Crear pedido pending + ítems (snapshot inmutable). Una tarjeta de regalo
+  // (TARJETA- o SALDO-) se aparta en la misma transacción: así dos pedidos no
+  // pueden usar el mismo código, aunque uno se pague días después (OXXO).
   const number = generateOrderNumber();
-  const [order] = await db
-    .insert(orders)
-    .values({
-      number,
-      customerEmail: input.email,
-      customerFirstName: input.firstName,
-      customerLastName: input.lastName,
-      customerPhone: input.phone,
-      customerBirthDate: input.birthDate ? input.birthDate : null,
-      status: 'pending',
-      provider: method?.method ?? 'manual',
-      currency: quote.currency,
-      subtotalAmount: fromMinorToDecimalString(quote.subtotalMinor),
-      shippingAmount: fromMinorToDecimalString(quote.shippingMinor),
-      taxAmount: fromMinorToDecimalString(quote.taxMinor),
-      discountAmount: fromMinorToDecimalString(quote.discountMinor),
-      totalAmount: fromMinorToDecimalString(quote.totalMinor),
-      discountCode: quote.discountCode,
-      requiresShipping: quote.requiresShipping,
-      shippingMethod: quote.shippingMethod,
-      shippingAddress: input.shippingAddress ?? null,
-      requiresInvoice: input.requiresInvoice ?? false,
-      billingInfo: input.requiresInvoice ? (input.billingInfo ?? null) : null,
-      metadata: { ...(method ? { paymentMode: method.mode } : {}), ...metaMetadata },
-    })
-    .returning();
-
-  await linkCartToOrder(input.cartToken, order.id).catch((err) =>
-    console.error('[checkout] no se pudo ligar el carrito', err),
-  );
-
   // Datos de reporte por (variantId, reportKey). Dos productos que compartan el
   // mismo reportKey capturan datos por separado (regalo para otra persona).
   const reportInputs = input.reports ?? [];
+  const giftCodeToHold = isHoldableCode(quote.discountCode) ? quote.discountCode : null;
 
-  await db.insert(orderItems).values(
-    quote.lines.map((line) => {
-      // Un producto puede entregar varios reportes (membresías, kits, bundles).
-      const { metas: reportMetas } = buildReportMetas(line, reportInputs);
-      const metadata: Record<string, unknown> = reportMetas.length ? { reports: reportMetas } : {};
-      return {
-        orderId: order.id,
-        productId: line.productId,
-        variantId: line.variantId,
-        name: line.name,
-        variantName: line.variantName,
-        sku: line.sku,
-        type: line.type,
-        unitAmount: fromMinorToDecimalString(line.unitAmountMinor),
-        quantity: line.quantity,
-        totalAmount: fromMinorToDecimalString(line.totalMinor),
-        metadata,
-      };
-    }),
+  let order: typeof orders.$inferSelect;
+  try {
+    order = await db.transaction(async (tx) => {
+      let giftCodeHold: GiftCodeHold | null = null;
+      if (giftCodeToHold) {
+        const held = await holdGiftCodeForCheckout(tx, { code: giftCodeToHold, email: input.email });
+        if (held.status === 'unavailable') {
+          throw new GiftCodeUnavailableError(giftHoldUnavailableMessage(giftCodeToHold, held.heldElsewhere));
+        }
+        giftCodeHold = held.hold;
+      }
+      const [created] = await tx
+        .insert(orders)
+        .values({
+          number,
+          customerEmail: input.email,
+          customerFirstName: input.firstName,
+          customerLastName: input.lastName,
+          customerPhone: input.phone,
+          customerBirthDate: input.birthDate ? input.birthDate : null,
+          status: 'pending',
+          provider: method?.method ?? 'manual',
+          currency: quote.currency,
+          subtotalAmount: fromMinorToDecimalString(quote.subtotalMinor),
+          shippingAmount: fromMinorToDecimalString(quote.shippingMinor),
+          taxAmount: fromMinorToDecimalString(quote.taxMinor),
+          discountAmount: fromMinorToDecimalString(quote.discountMinor),
+          totalAmount: fromMinorToDecimalString(quote.totalMinor),
+          discountCode: quote.discountCode,
+          requiresShipping: quote.requiresShipping,
+          shippingMethod: quote.shippingMethod,
+          shippingAddress: input.shippingAddress ?? null,
+          requiresInvoice: input.requiresInvoice ?? false,
+          billingInfo: input.requiresInvoice ? (input.billingInfo ?? null) : null,
+          metadata: {
+            ...(method ? { paymentMode: method.mode } : {}),
+            ...metaMetadata,
+            ...(giftCodeHold ? { giftCodeHold } : {}),
+          },
+        })
+        .returning();
+
+      await tx.insert(orderItems).values(
+        quote.lines.map((line) => {
+          // Un producto puede entregar varios reportes (membresías, kits, bundles).
+          const { metas: reportMetas } = buildReportMetas(line, reportInputs);
+          const metadata: Record<string, unknown> = reportMetas.length ? { reports: reportMetas } : {};
+          return {
+            orderId: created.id,
+            productId: line.productId,
+            variantId: line.variantId,
+            name: line.name,
+            variantName: line.variantName,
+            sku: line.sku,
+            type: line.type,
+            unitAmount: fromMinorToDecimalString(line.unitAmountMinor),
+            quantity: line.quantity,
+            totalAmount: fromMinorToDecimalString(line.totalMinor),
+            metadata,
+          };
+        }),
+      );
+      return created;
+    });
+  } catch (err) {
+    if (err instanceof GiftCodeUnavailableError) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    throw err;
+  }
+
+  await linkCartToOrder(input.cartToken, order.id).catch((err) =>
+    console.error('[checkout] no se pudo ligar el carrito', err),
   );
 
   // ── Sin pasarela: pago simulado (pruebas) o pedido de $0 ─────────
@@ -226,10 +262,7 @@ export async function POST(req: Request) {
     } catch (err) {
       if (err instanceof GiftCodeAlreadyRedeemedError) {
         // Otro canje del mismo código terminó primero: este pedido no se entrega.
-        await db
-          .update(orders)
-          .set({ status: 'cancelled', cancelledAt: new Date() })
-          .where(eq(orders.id, order.id));
+        await cancelPendingOrder(db, order.id);
         return NextResponse.json({ error: err.message }, { status: 409 });
       }
       console.error('Fulfillment sin pasarela falló', err);
@@ -300,10 +333,8 @@ export async function POST(req: Request) {
     }
   } catch (err) {
     console.error(`Inicio de pago con ${PAYMENT_METHOD_LABEL[payment.method]} falló`, err);
-    await db
-      .update(orders)
-      .set({ status: 'cancelled', cancelledAt: new Date() })
-      .where(eq(orders.id, order.id));
+    // Cancela y devuelve la tarjeta de regalo apartada, si la había.
+    await cancelPendingOrder(db, order.id);
     return NextResponse.json(
       { error: 'No se pudo iniciar el pago. Intenta de nuevo.' },
       { status: 502 },

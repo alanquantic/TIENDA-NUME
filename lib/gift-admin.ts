@@ -3,14 +3,30 @@ import { db } from './db';
 import { discountCodes, orders } from './db/schema';
 import { isGiftCode, issuedGiftCards } from './gift-code';
 import {
-  giftBalanceConflictOf,
   giftBalanceRemainderOf,
   isGiftBalanceCode,
   issuedGiftBalances,
 } from './gift-balance';
 
+/** Pedidos pendientes que tienen apartado alguno de estos códigos. */
+async function pendingHoldsFor(codes: string[]): Promise<Map<string, { id: string; number: string }>> {
+  if (codes.length === 0) return new Map();
+  const rows = await db
+    .select({ id: orders.id, number: orders.number, code: sql<string>`${orders.metadata}->'giftCodeHold'->>'code'` })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.status, 'pending'),
+        inArray(sql<string>`${orders.metadata}->'giftCodeHold'->>'code'`, codes),
+      ),
+    );
+  return new Map(rows.map((row) => [row.code, { id: row.id, number: row.number }]));
+}
+
 export type AdminGiftCard = {
   code: string;
+  /** Apartada por un pedido que aún no se paga (se libera si se cancela). */
+  heldBy: { id: string; number: string } | null;
   /** El código sigue activo en /admin/cupones (desactivarlo ahí cancela la tarjeta). */
   active: boolean;
   /** Pedido que la canjeó, si ya se usó. */
@@ -28,6 +44,7 @@ export async function giftCardsForAdmin(order: {
 }): Promise<{ issued: AdminGiftCard[]; purchasedIn: { id: string; number: string } | null }> {
   const codes = issuedGiftCards(order.metadata).map((card) => card.code);
 
+  const holds = await pendingHoldsFor(codes);
   const [rows, redemptions] = codes.length
     ? await Promise.all([
         db
@@ -50,6 +67,7 @@ export async function giftCardsForAdmin(order: {
     const redemption = redemptions.find((row) => row.code === code);
     return {
       code,
+      heldBy: holds.get(code) ?? null,
       active: rows.find((row) => row.code === code)?.isActive ?? false,
       redeemedBy: redemption ? { id: redemption.id, number: redemption.number } : null,
     };
@@ -70,6 +88,8 @@ const PAID_STATUSES = ['paid', 'fulfilled', 'partially_refunded', 'refunded'] as
 
 export type AdminGiftBalance = {
   code: string;
+  /** Apartada por un pedido que aún no se paga (se libera si se cancela). */
+  heldBy: { id: string; number: string } | null;
   /** Saldo del código ("1150.00"). */
   amount: string;
   /** Lo que se pagó por la tarjeta ("1000.00"). */
@@ -94,8 +114,6 @@ export type AdminGiftBalanceUse = {
   origin: { id: string; number: string; kind: 'purchase' | 'remainder' } | null;
   /** Código nuevo con lo que sobró en este pedido. */
   remainder: { code: string; amount: string; expiresAt: string } | null;
-  /** El código ya estaba usado o desactivado al confirmarse el pago (dos pedidos a la vez). */
-  conflict: boolean;
 };
 
 /**
@@ -110,6 +128,7 @@ export async function giftBalancesForAdmin(order: {
 }): Promise<{ issued: AdminGiftBalance[]; usedHere: AdminGiftBalanceUse | null }> {
   const entries = issuedGiftBalances(order.metadata);
   const codes = entries.map((entry) => entry.code);
+  const holds = await pendingHoldsFor(codes);
 
   const [rows, redemptions] = codes.length
     ? await Promise.all([
@@ -135,6 +154,7 @@ export async function giftBalancesForAdmin(order: {
     const remainder = redemption ? giftBalanceRemainderOf(redemption.metadata) : null;
     return {
       code: entry.code,
+      heldBy: holds.get(entry.code) ?? null,
       amount: entry.amount,
       paid: entry.paid,
       expiresAt: entry.expiresAt,
@@ -179,7 +199,6 @@ export async function giftBalancesForAdmin(order: {
       remainder: remainder
         ? { code: remainder.code, amount: remainder.amount, expiresAt: remainder.expiresAt }
         : null,
-      conflict: giftBalanceConflictOf(order.metadata),
     };
   }
 

@@ -12,6 +12,7 @@ import {
   type GiftCodeProblem,
 } from './gift-code';
 import type { CartItem } from './cart-store';
+import { giftCodeAvailability, pendingHolderOf } from './gift-hold';
 
 /** Una opción de la agenda (color) lista para ponerse en el carrito. */
 export type GiftAgendaOption = Omit<CartItem, 'quantity'> & { inStock: boolean };
@@ -28,8 +29,11 @@ export async function loadGiftRedemption(rawCode: string): Promise<GiftRedemptio
   const code = normalizeGiftCode(rawCode);
 
   const [row] = await db.select().from(discountCodes).where(eq(discountCodes.code, code)).limit(1);
-  const problem = giftCodeProblem(row);
-  if (problem) return { status: problem };
+  // Apartada por un pedido que aún no se paga: se deja seguir. Si ese pedido es
+  // del mismo correo, el checkout le pasa el apartado; si no, ahí lo rechaza.
+  const holder = row && giftCodeProblem(row) === 'used' ? await pendingHolderOf(db, code) : null;
+  const problem = giftCodeAvailability(row, holder?.customerEmail ?? null);
+  if (problem && problem !== 'held') return { status: problem };
 
   const [product] = await db
     .select()

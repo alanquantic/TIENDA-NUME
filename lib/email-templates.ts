@@ -84,6 +84,13 @@ export type OrderNotificationEmailData = OrderEmailData & {
   requiresInvoice: boolean;
 };
 
+export type OrderHeldEmailData = OrderNotificationEmailData & {
+  /** Id del pago en la pasarela, para reembolsarlo. */
+  paymentId: string | null;
+  /** El pago llegó cuando el pedido ya estaba cancelado. */
+  latePayment: boolean;
+};
+
 export type ReportReadyEmailData = {
   number: string;
   customerName: string;
@@ -555,6 +562,49 @@ export function renderOrderNotification(
       preheader: `${who} compró ${plural(data.items.length, 'producto', 'productos')} por ${total}`,
       heading: 'Nuevo pedido pagado',
       accent: BRAND.purple,
+      body,
+      footer: 'Aviso interno. Si respondes a este correo, la respuesta le llega al cliente.',
+    }),
+  };
+}
+
+/**
+ * Aviso interno: un pedido se cobró pero NO se entregó porque la tarjeta de
+ * regalo con que se pagó ya no estaba libre. Lleva el motivo y qué hacer.
+ */
+export function renderOrderHeldNotification(data: OrderHeldEmailData): { subject: string; html: string } {
+  const total = money(data.totalAmount, data.currency);
+  const who = data.customerName || data.customerEmail;
+  const card = isGiftBalanceCode(data.discountCode) ? 'tarjeta de saldo' : 'tarjeta de regalo';
+  const reason = data.latePayment
+    ? `El pago llegó cuando el pedido ya estaba cancelado y la ${card} con que se pagó (${esc(data.discountCode ?? '')}) ya se había usado en otro pedido, o se desactivó o venció.`
+    : `La ${card} con que se pagó (${esc(data.discountCode ?? '')}) ya se había usado en otro pedido, o se desactivó o venció, cuando se confirmó el pago.`;
+
+  const body = `
+    ${
+      data.isTest
+        ? `<p style="margin:0 0 14px;padding:10px 14px;background:#fef2f2;border-left:3px solid ${BRAND.red};border-radius:6px;font-size:13px;color:${BRAND.red};"><strong>Pedido de prueba:</strong> se pagó en modo sandbox o simulado, no hubo cobro real.</p>`
+        : ''
+    }
+    <p style="margin:0 0 14px;padding:12px 14px;background:#fef2f2;border-left:3px solid ${BRAND.red};border-radius:6px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+      <strong>El pedido ${esc(data.number)} se cobró (${total}) pero no se entregó.</strong> ${reason}
+      No se activó ningún producto, no hay descargas ni reportes y no se le escribió al cliente.
+    </p>
+    <p style="margin:0 0 14px;"><strong>Qué hacer:</strong> reembolsar lo cobrado desde ${esc(PROVIDER_LABEL[data.provider] ?? data.provider)}${data.paymentId ? ` (pago <strong>${esc(data.paymentId)}</strong>)` : ''} o entregar a mano (por ejemplo, con una venta de oficina en cortesía) y avisarle al cliente.</p>
+    ${customerBlock(data)}
+    <div style="height:1px;background:${BRAND.border};margin:18px 0;"></div>
+    ${itemsTable(data)}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 4px;">
+      <tr><td><a href="${data.adminUrl}" style="display:inline-block;background-color:${BRAND.purple};background-image:none;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:11px 20px;border-radius:10px;">Ver pedido en el admin</a></td></tr>
+    </table>
+  `;
+
+  return {
+    subject: `${data.isTest ? '[PRUEBA] ' : ''}Pedido retenido ${data.number} · cobrado ${total} sin entregar · ${who}`,
+    html: layout({
+      preheader: `Se cobró ${total} pero la ${card} ya no estaba libre: revisar`,
+      heading: 'Pedido cobrado y retenido',
+      accent: BRAND.red,
       body,
       footer: 'Aviso interno. Si respondes a este correo, la respuesta le llega al cliente.',
     }),
