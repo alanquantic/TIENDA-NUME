@@ -1,6 +1,7 @@
 import { config } from './config';
 import { formatDecimal } from './money';
 import { GIFT_CODE_EXPIRES_LABEL, isGiftCode, type GiftCardLinks } from './gift-code';
+import { POSTAL_NAVIDAD_URL, isPostalNavidadActive } from './navidad';
 
 // Paleta de tienda.numerologia-cotidiana.com en HEX para correo (los clientes no leen variables CSS).
 const BRAND = {
@@ -22,6 +23,29 @@ const BRAND = {
 // clientes de correo reales.
 const LOGO_URL = `${config.appUrl}/images/logo-numerologia-cotidiana-blanco.png`;
 const EMAIL_STORE_NAME = 'Tienda Numerología Cotidiana';
+
+// Tarjeta de regalo: tonos de la postal de Navidad (vino y dorado) sobre la marca.
+const GIFT = {
+  wine: '#7b1e2e',
+  gold: '#c9a24a',
+  goldSoft: '#f3e2b3',
+  cream: '#fbf6ec',
+  border: '#e8d9b5',
+};
+
+/**
+ * Foto de la agenda para los correos de regalo (JPG: Outlook no muestra WebP).
+ * En Navidad, la de temporada; después, la foto normal de las dos portadas.
+ */
+function giftHeroImage(now: Date = new Date()): string {
+  const file = isPostalNavidadActive(now) ? 'navidad-2027-agendas.jpg' : 'agenda-2027.jpg';
+  return `${config.appUrl}/images/correos/${file}`;
+}
+
+function giftHero(alt: string, now?: Date): string {
+  return `<img src="${giftHeroImage(now)}" width="544" alt="${esc(alt)}"
+    style="display:block;width:100%;max-width:544px;height:auto;border:0;outline:none;text-decoration:none;">`;
+}
 
 export type EmailAddress = {
   name?: string;
@@ -121,7 +145,10 @@ function layout(opts: {
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(opts.preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${BRAND.bg};padding:24px 12px;">
   <tr><td align="center">
-    <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:100%;background:${BRAND.card};border:1px solid ${BRAND.border};border-radius:16px;overflow:hidden;font-family:Roboto,Arial,Helvetica,sans-serif;">
+    <!-- Ancho flexible hasta 600 px: con un ancho fijo el correo se desbordaba en el teléfono.
+         Outlook de escritorio no entiende max-width: ahí lo acota la tabla condicional. -->
+    <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background:${BRAND.card};border:1px solid ${BRAND.border};border-radius:16px;overflow:hidden;font-family:Roboto,Arial,Helvetica,sans-serif;">
       <tr>
         <td style="background-color:${BRAND.purple};background-image:none;padding:22px 28px;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
@@ -146,6 +173,7 @@ function layout(opts: {
         </td>
       </tr>
     </table>
+    <!--[if mso]></td></tr></table><![endif]-->
   </td></tr>
 </table>
 </body>
@@ -188,7 +216,11 @@ function itemsTable(data: OrderEmailData): string {
     data.requiresShipping
       ? totalRow(
           `Envío${data.shippingMethod ? ` (${esc(data.shippingMethod)})` : ''}`,
-          parseFloat(data.shippingAmount) > 0 ? money(data.shippingAmount, data.currency) : 'Gratis',
+          parseFloat(data.shippingAmount) > 0
+            ? money(data.shippingAmount, data.currency)
+            : isGiftCode(data.discountCode)
+              ? 'Incluido en tu regalo'
+              : 'Gratis',
         )
       : '',
     parseFloat(data.taxAmount) > 0 ? totalRow('Impuestos', money(data.taxAmount, data.currency)) : '',
@@ -325,40 +357,81 @@ function pendingReportsBlock(data: OrderEmailData): string {
 
 // Tarjetas de regalo: el código y sus dos enlaces. Solo va en el correo de quien
 // compra; la tienda nunca le escribe a quien recibe el regalo.
-function giftCardsBlock(data: OrderEmailData): string {
+function giftCardsBlock(data: OrderEmailData, now?: Date): string {
   const cards = data.giftCards ?? [];
   if (cards.length === 0) return '';
   const many = cards.length > 1;
 
-  const rows = cards
+  const codes = cards
     .map(
       (card, index) => `
-      <tr><td style="padding:14px;border:1px solid ${BRAND.border};border-radius:10px;">
-        <div style="font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:${BRAND.muted};">${many ? `Tarjeta ${index + 1} · ` : ''}Código de regalo</div>
-        <div style="margin:4px 0 12px;font-family:'Courier New',Courier,monospace;font-size:18px;font-weight:700;color:${BRAND.purple};">${esc(card.code)}</div>
-        <a href="${esc(card.postcardUrl)}" style="display:inline-block;background-color:${BRAND.purple};background-image:none;color:#ffffff;text-decoration:none;font-size:16px;font-weight:600;padding:12px 22px;border-radius:10px;">💌 Crear la postal de regalo</a>
-        <div style="margin-top:12px;font-size:14px;line-height:1.6;color:${BRAND.text};">
-          Enlace para canjear la agenda:<br />
-          <a href="${esc(card.redeemUrl)}" style="color:${BRAND.purple};word-break:break-all;">${esc(card.redeemUrl)}</a>
+      <tr><td align="center" style="padding:${index === 0 ? '4px' : '18px'} 20px 4px;${index > 0 ? `border-top:1px dashed ${GIFT.border};` : ''}">
+        <div style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:${BRAND.muted};">${many ? `Tarjeta ${index + 1} · ` : ''}Código de regalo</div>
+        <div style="display:inline-block;margin:8px 0 16px;padding:12px 18px;background:#ffffff;border:2px dashed ${GIFT.gold};border-radius:10px;font-family:'Courier New',Courier,monospace;font-size:20px;font-weight:700;letter-spacing:1px;color:${GIFT.wine};">${esc(card.code)}</div>
+        <div>
+          <a href="${esc(card.postcardUrl)}" style="display:inline-block;background-color:${GIFT.wine};background-image:none;color:#ffffff;text-decoration:none;font-size:16px;font-weight:600;padding:13px 24px;border-radius:10px;">💌 Crear la postal de regalo</a>
         </div>
-      </td></tr>
-      <tr><td style="height:10px;line-height:10px;font-size:0;">&nbsp;</td></tr>`,
+        <div style="margin-top:12px;font-size:13px;line-height:1.6;color:${BRAND.muted};">
+          o comparte este enlace para canjear la agenda:<br />
+          <a href="${esc(card.redeemUrl)}" style="color:${GIFT.wine};word-break:break-all;">${esc(card.redeemUrl)}</a>
+        </div>
+      </td></tr>`,
     )
     .join('');
 
+  const step = (n: number, text: string) => `
+      <tr>
+        <td width="34" style="vertical-align:top;padding:5px 0;">
+          <div style="width:24px;height:24px;line-height:24px;border-radius:12px;background:${GIFT.wine};color:${GIFT.goldSoft};font-size:13px;font-weight:700;text-align:center;">${n}</div>
+        </td>
+        <td style="vertical-align:top;padding:7px 0;font-size:14px;line-height:1.5;color:${BRAND.text};">${text}</td>
+      </tr>`;
+
   return `
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 4px;">
-      <tr><td style="font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:${BRAND.muted};padding-bottom:8px;">${many ? 'Tus tarjetas de regalo' : 'Tu tarjeta de regalo'}</td></tr>
-      <tr><td style="padding:12px 14px;background:${BRAND.noteBg};border-left:3px solid ${BRAND.noteBorder};border-radius:6px;font-size:15px;line-height:1.6;color:${BRAND.text};">
-        🎁 ${many ? 'Cada código vale' : 'Tu código vale'} por <strong>una Agenda Numerológica 2027 con envío estándar a México incluido</strong>.
-        Quien reciba el regalo abre el enlace, elige el color, escribe su domicilio y no paga nada.
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:8px 0 22px;background:${GIFT.cream};border:1px solid ${GIFT.border};border-radius:14px;overflow:hidden;">
+      <tr><td style="padding:0;">${giftHero('Agenda Numerológica 2027, morada y amarilla', now)}</td></tr>
+      <tr><td align="center" style="background-color:${GIFT.wine};background-image:none;padding:12px 16px;color:${GIFT.goldSoft};font-size:13px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;">✦ ${many ? 'Tus tarjetas de regalo' : 'Tu tarjeta de regalo'} ✦</td></tr>
+      <tr><td align="center" style="padding:20px 22px 14px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+        🎁 ${many ? 'Cada código vale' : 'Tu código vale'} por <strong>una Agenda Numerológica 2027</strong>
+        en el color que elija quien la recibe, <strong>con envío estándar a México incluido</strong>.
       </td></tr>
-      <tr><td style="height:10px;line-height:10px;font-size:0;">&nbsp;</td></tr>
-      ${rows}
-      <tr><td style="font-size:13px;line-height:1.6;color:${BRAND.muted};">
+      ${codes}
+      <tr><td style="padding:18px 22px 6px;">
+        <div style="font-size:12px;text-transform:uppercase;letter-spacing:1px;color:${BRAND.muted};padding-bottom:4px;">Así se entrega</div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+          ${step(1, 'Crea la postal con tu mensaje: el regalo va dentro. También puedes compartir solo el enlace.')}
+          ${step(2, 'Envíala por WhatsApp o por correo a quien quieras regalar.')}
+          ${step(3, 'Esa persona elige el color, escribe su domicilio y recibe su agenda <strong>sin pagar nada</strong>.')}
+        </table>
+      </td></tr>
+      <tr><td style="padding:10px 22px 20px;font-size:13px;line-height:1.6;color:${BRAND.muted};">
         Nosotros no le escribimos a quien recibe el regalo: tú le compartes la postal o el enlace.
         Cada código se usa una sola vez y se puede canjear hasta el ${esc(GIFT_CODE_EXPIRES_LABEL)}. Cuídalo como si fuera efectivo.
       </td></tr>
+    </table>`;
+}
+
+// Canje: foto de la agenda y, en temporada, la invitación a mandar una postal.
+function giftRedemptionBlock(now: Date = new Date()): string {
+  let postcard = '';
+  if (isPostalNavidadActive(now)) {
+    const url = new URL(POSTAL_NAVIDAD_URL);
+    url.searchParams.set('utm_medium', 'email');
+    url.searchParams.set('utm_content', 'canje-tarjeta-regalo');
+    postcard = `
+      <tr><td align="center" style="padding:4px 22px 20px;font-size:14px;line-height:1.6;color:${BRAND.text};">
+        Comparte un deseo para 2027: crea gratis una postal animada y mándasela a quien quieras.<br />
+        <a href="${esc(url.toString())}" style="display:inline-block;margin-top:10px;background-color:${GIFT.wine};background-image:none;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:11px 20px;border-radius:10px;">💌 Crear una postal</a>
+      </td></tr>`;
+  }
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 18px;background:${GIFT.cream};border:1px solid ${GIFT.border};border-radius:14px;overflow:hidden;">
+      <tr><td style="padding:0;">${giftHero('Agenda Numerológica 2027', now)}</td></tr>
+      <tr><td align="center" style="padding:18px 22px 16px;font-size:15px;line-height:1.6;color:${BRAND.text};">
+        🎁 Tu <strong>Agenda Numerológica 2027</strong> de regalo ya está registrada y la preparamos
+        para enviarla al domicilio que escribiste. <strong>El envío va incluido en tu regalo.</strong>
+      </td></tr>
+      ${postcard}
     </table>`;
 }
 
@@ -382,16 +455,29 @@ function notesBlock(data: OrderEmailData): string {
     </table>`;
 }
 
-export function renderOrderConfirmation(data: OrderEmailData): { subject: string; html: string } {
+export function renderOrderConfirmation(
+  data: OrderEmailData,
+  now: Date = new Date(),
+): { subject: string; html: string } {
   // Canje de una tarjeta de regalo: no hubo pago de quien recibe la agenda.
   const giftRedemption = isGiftCode(data.discountCode) && parseFloat(data.totalAmount) === 0;
+  // Compra de tarjetas de regalo: el código es lo importante y va primero.
+  const giftCount = data.giftCards?.length ?? 0;
+  const giftPurchase = giftCount > 0;
+  const orderNumber = `<strong style="color:${BRAND.purple};">${esc(data.number)}</strong>`;
+  const intro = giftPurchase
+    ? `Recibimos tu pago correctamente. Gracias por regalar la Agenda Numerológica 2027:
+       ${giftCount > 1 ? 'estos son tus códigos' : 'este es tu código'} y la postal para entregarlo.
+       Tu pedido es el ${orderNumber}; el resumen va más abajo.`
+    : `${giftRedemption ? 'Canjeaste tu tarjeta de regalo.' : 'Recibimos tu pago correctamente.'} Aquí está el resumen de tu pedido ${orderNumber}.`;
   const body = `
-    <p style="margin:0 0 14px;">${giftRedemption ? 'Canjeaste tu tarjeta de regalo.' : 'Recibimos tu pago correctamente.'} Aquí está el resumen de tu pedido <strong style="color:${BRAND.purple};">${esc(data.number)}</strong>.</p>
+    <p style="margin:0 0 14px;">${intro}</p>
+    ${giftRedemption ? giftRedemptionBlock(now) : ''}
+    ${giftCardsBlock(data, now)}
     ${customerBlock(data)}
     <div style="height:1px;background:${BRAND.border};margin:18px 0;"></div>
     ${itemsTable(data)}
     ${addressBlock(data.shippingAddress)}
-    ${giftCardsBlock(data)}
     ${reportsBlock(data)}
     ${pendingReportsBlock(data)}
     ${downloadsBlock(data)}
@@ -399,13 +485,25 @@ export function renderOrderConfirmation(data: OrderEmailData): { subject: string
     ${data.requiresShipping ? `<p style="margin:18px 0 0;color:${BRAND.muted};font-size:13px;">Te avisaremos cuando tu pedido físico sea enviado.</p>` : ''}
   `;
 
+  const subject = giftRedemption
+    ? `🎁 Tu regalo va en camino — pedido ${data.number}`
+    : giftPurchase
+      ? `🎁 ${giftCount > 1 ? 'Tus tarjetas de regalo están listas' : 'Tu tarjeta de regalo está lista'} — pedido ${data.number}`
+      : `Confirmación de tu pedido ${data.number}`;
+
   return {
-    subject: `Confirmación de tu pedido ${data.number}`,
+    subject,
     html: layout({
       preheader: giftRedemption
         ? `Tu regalo va en camino — pedido ${data.number}`
-        : `Gracias por tu compra — pedido ${data.number}`,
-      heading: giftRedemption ? '¡Tu regalo va en camino!' : '¡Gracias por tu compra!',
+        : giftPurchase
+          ? `Tu código de regalo y la postal para entregarlo — pedido ${data.number}`
+          : `Gracias por tu compra — pedido ${data.number}`,
+      heading: giftRedemption
+        ? '¡Tu regalo va en camino!'
+        : giftPurchase
+          ? '¡Tu regalo está listo!'
+          : '¡Gracias por tu compra!',
       accent: BRAND.purple,
       body,
     }),
