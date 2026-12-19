@@ -22,6 +22,8 @@ import { ProductRecommendations } from '@/components/product-recommendations';
 import { discountPercent, effectivePrice } from '@/lib/sale-price';
 import { effectiveMaxPerOrder } from '@/lib/order-limits';
 import { GIFT_AGENDA_SLUG, GIFT_CODE_EXPIRES_LABEL, giftMaxPerOrder } from '@/lib/gift-code';
+import { giftPairOffer } from '@/lib/navidad';
+import { formatDecimal, formatMoney } from '@/lib/money';
 import { readVariationAttributes } from '@/lib/variations';
 import { PriceWithSale, SaleBadge, formatSaleEnd } from '@/components/sale-price';
 import { isAdminAuthed } from '@/lib/admin-auth';
@@ -405,6 +407,8 @@ export default async function ProductPage({ params }: { params: { slug: string }
   const saleEndText = displayPrice?.onSale ? formatSaleEnd(displayPrice.saleEndsAt) : null;
   // Solo las agendas anteriores invitan a la 2027 al agregarlas al carrito.
   const upsell = isPreviousAgenda(product.slug, categorySlug) ? upsellTarget : null;
+  // "¿Otra para regalar?": la Agenda 2027 sugiere el paquete de 2 mientras esté a la venta.
+  const giftPair = preview ? null : giftPairOffer(product.id, related);
   const defaultVariant = variantOptions[0];
   const gaItem = defaultVariant
     ? {
@@ -530,6 +534,27 @@ export default async function ProductPage({ params }: { params: { slug: string }
               previewOnly={preview}
             />
           </div>
+
+          {giftPair && (
+            <aside
+              aria-label="Paquete de 2 agendas"
+              className="mt-5 rounded-xl border border-[hsl(var(--primary))]/30 bg-[hsl(var(--primary-soft))]/60 p-4"
+            >
+              <p className="text-base font-bold text-[hsl(var(--primary))]">¿Otra para regalar?</p>
+              <p className="mt-1 text-base leading-relaxed text-[hsl(var(--foreground))]/85">
+                Llévate dos agendas por{' '}
+                <strong>{formatDecimal(giftPair.priceAmount, giftPair.currency)}</strong> (
+                {formatMoney(giftPair.eachMinor, giftPair.currency)} cada una), con un solo envío.
+                Tú eliges el color de cada una.
+              </p>
+              <Link
+                href={giftPair.href}
+                className="mt-2 inline-block font-semibold text-[hsl(var(--primary))] underline decoration-2 underline-offset-4 hover:decoration-4"
+              >
+                Ver el paquete de 2 agendas →
+              </Link>
+            </aside>
+          )}
 
           <ProductTrust type={product.type} paymentMethods={paymentMethods.map(({ method, label }) => ({ method, label }))} />
 
